@@ -58,7 +58,7 @@ Mới chạy thật trên Windows 11 với Python 3.14, PyAV 19, OpenCV 5, NumPy
 Tên skill là `moon-video-stacking`, khác tên repo. Dù tải ZIP hay `git clone`, thư mục đặt vào chỗ cài phải mang đúng tên đó.
 
 - **Claude Code** (dòng lệnh hoặc trong ứng dụng máy tính): chép cả thư mục này vào `~/.claude/skills/moon-video-stacking/` (Windows: `%USERPROFILE%\.claude\skills\moon-video-stacking\`). Đây là cách nên dùng, vì trợ lý phải đọc được video trên máy bạn.
-- **Claude trên web:** tải file `moon-video-stacking.skill` ở mục [Releases](../../releases/latest) rồi đưa lên ở phần quản lý skill. Bản web không với tới video trên máy bạn, nên chỉ hợp để hỏi cách quay hoặc thử một clip ngắn.
+- **Claude trên web:** mở file [`moon-video-stacking.skill`](moon-video-stacking.skill) trong repo này, bấm nút tải về, rồi đưa lên ở phần quản lý skill. Bản web không với tới video trên máy bạn, nên chỉ hợp để hỏi cách quay hoặc thử một clip ngắn.
 - **Gemini Antigravity:** chép vào `~/.gemini/config/skills/moon-video-stacking/`.
 - **Công cụ khác:** đưa thư mục cho trợ lý và bảo nó đọc `SKILL.md`.
 
@@ -110,7 +110,7 @@ Giấy phép [MIT](LICENSE): dùng, sửa, chia sẻ, kể cả thương mại �
 
 **Needs:** Python 3.9+ with `av opencv-python numpy pillow`, 8 GB RAM, 15 GB free disk, and an agent that can run commands on your computer and look at images. Tested on Windows 11 with real footage from one phone model (Galaxy Note 20) and one mono SER file, plus 73 simulated setups with known truth (phones, cameras, astronomy cameras, common and odd formats, bad skies). Real DSLR/mirrorless clips, other phones, colour astronomy cameras, tracking mounts, macOS and Linux are untested: reports are welcome.
 
-**Install:** put this folder in your agent's skills directory under the name `moon-video-stacking` (for Claude Code: `~/.claude/skills/moon-video-stacking/`).
+**Install:** put this folder in your agent's skills directory under the name `moon-video-stacking` (for Claude Code: `~/.claude/skills/moon-video-stacking/`). `moon-video-stacking.skill` is the same skill as a single file, for apps that import skills by upload.
 
 Documentation and tool messages are in Vietnamese; the agent will answer in your language.
 
