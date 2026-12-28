@@ -105,16 +105,17 @@ def job(a):
             cache = {c: [keys[f'{c}|{k}'] for k in ('t', 'nm', 'q')]}
         t, NM, q = cache[c]
         n0 = NM[i].astype(float)
-        good = i + 1 < len(t) and np.median(q[i + 1][ref.w > .8][:, 0]) > .35
+        end = ml.run_end(sc.clip[c], t[i])
+        good = i + 1 < len(t) and t[i + 1] <= end + 2e-3 and np.median(q[i + 1][ref.w > .8][:, 0]) > .35
         if good:
             vel = (NM[i + 1] - n0) / (t[i + 1] - t[i])
-        elif i:
+        elif i and ml.run_end(sc.clip[c], t[i - 1]) == end:
             vel = (n0 - NM[i - 1]) / (t[i] - t[i - 1])
         else:
             vel = 0 * n0
         gap = ml.window(sc.clip[c])
         t_end = t[i + 1] if i + 1 < len(t) else t[i] + gap
-        t_end = min(t_end, t[i] + 1.5 * gap) - .3 / sc.clip[c]['fps']
+        t_end = min(min(t_end, t[i] + 1.5 * gap) - .3 / sc.clip[c]['fps'], end + 2e-3)
         step = max(1, int(round(sc.clip[c]['fps'] / 30)))
         gy, gx = np.gradient(n0, H, axis=(0, 1))
         geo, gains, devs, off = {}, {0: [], 1: []}, {0: [], 1: []}, np.zeros(2)
@@ -138,19 +139,21 @@ def job(a):
             Jx, Jy = gx[n], gy[n]
             nm = n0 + vel * (tt - t[i])
             # gió hay tay chạm vào kính làm cả đĩa giật vài px tới vài chục px giữa hai frame, quá tầm bắt của Lucas-Kanade
-            u = (sc.grid.dense(nm + gx * off[0] + gy * off[1], sc.S // 4) + .5) * .25 - .5
-            v = ref.jump(cv2.LUT(cv2.remap(cv2.resize(Y, (sc.fw // 4, sc.fh // 4), interpolation=cv2.INTER_AREA), u, None, cv2.INTER_LINEAR,
-                borderMode=ml.CONST), sc.CANON))
-            if np.hypot(*v) > 1.5:
+            Y4 = cv2.resize(Y, (sc.fw // 4, sc.fh // 4), interpolation=cv2.INTER_AREA)
+            see = lambda o: cv2.LUT(cv2.remap(Y4, (sc.grid.dense(nm + gx * o[0] + gy * o[1], sc.S // 4) + .5) * .25 - .5, None, cv2.INTER_LINEAR,
+                borderMode=ml.CONST), sc.CANON)
+            F4 = see(off)
+            v = ref.jump(F4)
+            # dưới 2,5 px thì Lucas-Kanade bên dưới tự bắt được, mà chính xác hơn
+            if np.hypot(*v) > 2.5 and ref.agree(see(off + v)) > ref.agree(F4):
                 off = off + v
-            nm = nm[n]
-            roi, cur = sc.roi(Y, nm)
+            nm = (nm + gx * off[0] + gy * off[1])[n]
+            roi, cur = sc.roi(Y, nm)  # cắt ở chỗ đã dời: cú giật có khi xa hơn lề của ô ảnh
             if min(roi.shape) < 64:
                 continue
             o = nm - cur  # gốc của ô ảnh trong frame
             roi = np.ascontiguousarray(roi)
             L8 = cv2.LUT(roi, sc.CANON)
-            cur = cur + Jx * off[0] + Jy * off[1]
             msk = sum(W.values()) + 1e-3
             he, we = L8.shape[0] // 2 * 2, L8.shape[1] // 2 * 2  # chẵn, nếu không tỷ lệ 1/2 bị lệch
             h2 = cv2.resize(L8[:he, :we], (we // 2, he // 2), interpolation=cv2.INTER_AREA)

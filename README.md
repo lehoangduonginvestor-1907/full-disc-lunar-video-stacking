@@ -2,7 +2,7 @@
 
 Skill cho trợ lý AI (Claude, Gemini Antigravity, hoặc công cụ khác đọc được `SKILL.md`): biến các clip quay trọn đĩa Mặt Trăng, ở bất kỳ pha nào, thành một tấm ảnh nét và sạch.
 
-Làm trước hết cho **điện thoại gí vào thị kính** (afocal). Đọc được cả MP4, MOV, MTS của **máy ảnh DSLR, mirrorless** và SER, AVI của **camera thiên văn**, nhưng phần này mới thử bằng clip giả lập, chưa có clip quay thật (xem [Đã thử tới đâu](#đã-thử-tới-đâu)).
+Làm trước hết cho **điện thoại gí vào thị kính** (afocal). Dùng được cả video của **máy ảnh DSLR, mirrorless**, máy quay phim và **camera thiên văn** (SER, AVI), nhưng nhóm này mới thử trên vài clip thật, còn lại là clip giả lập (xem [Đã thử tới đâu](#đã-thử-tới-đâu)).
 
 **[English below](#english)**
 
@@ -18,14 +18,14 @@ Bạn chỉ cần nói với trợ lý, ví dụ:
 
 ## Nó làm gì
 
-- Khám từng clip, bỏ clip hỏng, chấm cách quay và nói còn thiếu gì.
+- Khám từng clip, bỏ clip hỏng, chấm cách quay và nói còn thiếu gì. Clip chỉ tốt một phần (Mặt Trăng trôi khỏi khung, máy tự tăng sáng tới cháy) thì chỉ lấy những giây tốt.
 - Với từng vùng của Mặt Trăng, tự tìm những giây nét nhất trong mọi clip rồi cộng lại (lucky imaging).
 - Bù trường xoay, méo thị kính, tối góc, đường cong sáng của máy, mây mỏng, máy tự đổi phơi sáng, vòng sáng giả ở rìa.
-- Lấy chính Mặt Trăng làm thước đo độ sáng, nên máy nào quay cũng ra tương phản như nhau; đồng hồ của máy sai thì tự phát hiện.
+- Lấy chính Mặt Trăng làm thước đo độ sáng, nên máy nào quay cũng ra tương phản như nhau; đồng hồ của máy sai thì tự phát hiện, file không ghi giờ thì tự dò pha và hướng của Mặt Trăng từ ảnh.
 - Đo xem ống kính nét ở vùng nào của khung, rồi gỡ bớt phần bị kéo sọc ở ngoài vùng đó.
 - Làm nét theo độ nhòe đo được, không dùng AI vẽ thêm chi tiết.
 - Xuất ảnh màu tự nhiên, mineral moon hoặc đơn sắc: TIFF 16-bit không nén và PNG.
-- Tự kiểm tra lỗi thường gặp (viền kép, vệt giun, cháy sáng, bóng bệt đen, màu giả) rồi bắt trợ lý mở từng tờ phóng to ra nhìn.
+- Tự kiểm tra lỗi thường gặp (viền kép, vệt giun, cháy sáng, bóng bệt đen, đĩa méo, màu giả) rồi bắt trợ lý mở từng tờ phóng to ra nhìn.
 
 ![Hai kiểu ảnh từ cùng một dữ liệu](anh/kieu_anh.jpg)
 
@@ -68,19 +68,30 @@ Khi lên bản mới, thay cả thư mục, đừng trộn file của hai bản.
 
 | | |
 |---|---|
-| Chạy trọn trên clip thật | trăng tàn 24 phút, trăng đang lên 6,7 phút gồm 30 clip ngắn, gần bán nguyệt 1,8 phút (SER đơn sắc do PIPP xuất ra); video 4K và 1080p; buổi quay chỉ có 1, 2 hoặc 3 clip |
-| Chạy trọn trên clip giả lập có đáp án | 73 kịch bản, mỗi kịch bản một tới vài clip ngắn. Mỗi clip dựng từ một ảnh Mặt Trăng đã biết, cho đi qua mô hình khí quyển, kính và máy quay, nén thật, rồi so ảnh ra với ảnh gốc |
-| ⤷ điện thoại | từ 640x480 tới 8K, 24 tới 240 khung/giây; H.264, HEVC, AV1, VP9; HDR kiểu HLG và PQ; quay dọc; file đã gửi qua ứng dụng nhắn tin; máy tự đổi phơi sáng, cân bằng trắng, dò nét, làm nét quá tay; cháy sáng, thiếu sáng, zoom số, rung tay |
+| Chạy trọn trên clip thật của tác giả (Galaxy Note 20) | trăng tàn 24 phút, trăng đang lên 6,7 phút gồm 30 clip ngắn, gần bán nguyệt 1,8 phút (SER đơn sắc do PIPP xuất ra); video 4K và 1080p; buổi quay chỉ có 1, 2 hoặc 3 clip |
+| Chạy trọn trên clip thật của máy khác, mỗi máy một clip công khai tìm trên mạng | Canon 550D; Canon 7D qua kính 2500 mm, đĩa to gần gấp đôi khung; iPhone 5s gí thị kính; máy quay Sony Handycam. Cả bốn ra ảnh sạch, đúng hướng; ảnh iPhone 5s hơi hạt vì chỉ có 20 giây dùng được. Hai clip Canon là bản đã dựng hoặc nén lại, không phải file gốc từ máy |
+| Clip thật bị từ chối đúng | hai clip điện thoại quay lúc Mặt Trăng to hơn vòng nhìn của thị kính nên luôn bị cắt: công cụ nói lý do rồi dừng, không ra ảnh hỏng |
+| Chạy trọn trên clip giả lập có đáp án | 77 kịch bản, mỗi kịch bản một tới vài clip ngắn. Mỗi clip dựng từ một ảnh Mặt Trăng đã biết, cho đi qua mô hình khí quyển, kính và máy quay, nén thật, rồi so ảnh ra với ảnh gốc |
+| ⤷ điện thoại | từ 640x480 tới 8K, 24 tới 240 khung/giây; H.264, HEVC, AV1, VP9; HDR kiểu HLG và PQ; quay dọc; file đã gửi qua ứng dụng nhắn tin; máy tự đổi phơi sáng, cân bằng trắng, dò nét, làm nét quá tay; cháy sáng, thiếu sáng, zoom số, rung tay, tay chạm vào máy |
 | ⤷ máy ảnh, máy quay phim | 8 và 10-bit, 4:2:0 tới 4:4:4, Log, quét xen kẽ, pixel không vuông; MP4, MOV, MTS, MPG, MXF, MKV, AVI, WMV; ProRes, DNxHR, MJPEG, MPEG-2, DivX, HuffYUV, FFV1 |
 | ⤷ camera thiên văn | SER và AVI thô: đơn sắc, Bayer, RGB, 8 tới 16-bit |
 | ⤷ kính và bầu trời | tối góc nhẹ tới rất mạnh, méo, lệch màu ở mép, bóng ma, ảnh lật gương hay ngược; có và không có mô-tơ bám; đĩa to hơn khung; mây, trời ban ngày, trăng thấp, khí quyển rất xấu, lệch nét |
 | ⤷ pha và giờ quay | lưỡi liềm, bán nguyệt, trăng tròn, nguyệt thực một phần; đồng hồ của máy sai hoặc file không ghi giờ |
-| Kết quả giả lập | cả 73 kịch bản chạy tới cuối. Độ giống ảnh gốc trung vị 0,996 (1 là trùng khít), sáng tối lệch trung vị 2%. Kém nhất là đĩa chỉ rộng 260 px (0,978) và khí quyển rất xấu (0,985). Clip giả lập chưa tới 20 giây nên ảnh còn nhiễu hơn ảnh từ clip thật |
-| Chưa thử | clip quay thật bằng DSLR hay mirrorless, điện thoại khác Galaxy Note 20, camera thiên văn màu, kính có bám sao; macOS và Linux |
+| Kết quả giả lập | cả 77 kịch bản chạy tới cuối. Độ giống ảnh gốc trung vị 0,997 (1 là trùng khít), sáng tối lệch trung vị 2%. Kém nhất là đĩa chỉ rộng 260 px (0,983) và khí quyển rất xấu (0,986). Clip giả lập chưa tới 20 giây nên ảnh còn nhiễu hơn ảnh từ clip thật |
+| Chưa thử trên clip thật | file gốc chép thẳng từ DSLR, mirrorless; clip HDR và Log; camera thiên văn màu; kính có bám sao; macOS và Linux |
 
 Với điện thoại gí vào thị kính, kính không bám sao, chi tiết nhỏ nhất còn thật là khoảng 4,5 km trên Mặt Trăng (đo bằng cách so hai nửa dữ liệu độc lập, cả hai đêm đều vậy).
 
 Nếu bạn thử với máy hoặc kính khác, hãy gửi lại phần chữ `probe.py` và `calibrate.py` in ra kèm hai tờ ảnh kiểm tra. Đó là thứ giúp ích nhất để bộ công cụ chạy tốt trên nhiều máy hơn.
+
+## Có gì mới ở bản 1.4
+
+- **Tay chạm vào máy, gió giật** làm Mặt Trăng nhảy chỗ giữa clip: bản 1.3 căn trượt và ra ảnh nhòe hoặc méo, nay bắt được.
+- **Rìa Mặt Trăng** sắc đều quanh đĩa. Bản 1.3 có thể xén mất vài px rìa ở phía đĩa nhô ra xa tâm hơn.
+- **Clip chỉ tốt một phần**, đĩa to hơn khung, trời sáng dần lúc chạng vạng: chỉ lấy phần dùng được, thay vì bỏ cả clip hoặc ra ảnh hỏng.
+- **Bảng kiểm** báo khi đĩa bị kéo méo, và nói rõ chỗ nào mờ là do nguồn.
+
+Đang dùng bản 1.3 thì nên cập nhật, rồi chạy lại những buổi quay mà máy bị chạm hoặc rung.
 
 ## Thuật toán có thay được video tốt không?
 
@@ -104,11 +115,13 @@ Giấy phép [MIT](LICENSE): dùng, sửa, chia sẻ, kể cả thương mại �
 
 ## English
 
-**Full-disc Lunar Video Stacking** is a skill for AI agents that turns whole-disc Moon videos, at any phase, into one sharp, clean picture. It is built first for smartphones held to a telescope eyepiece (afocal); it also reads DSLR and mirrorless MP4/MOV files, so far tested only on simulated ones. For every region of the disc it finds the sharpest seconds across all clips, aligns and stacks them on a 2x drizzle grid, measures the blur and sharpens accordingly, removes part of the directional smear outside the lens's sharp zone, uses the Moon's own brightness map to calibrate any camera's tone curve, separates real surface colour from lens tint, and checks the result for common artefacts. No generative AI is used to add detail. Output: natural, mineral or monochrome, 16-bit TIFF and PNG.
+**Full-disc Lunar Video Stacking** is a skill for AI agents that turns whole-disc Moon videos, at any phase, into one sharp, clean picture. It is built first for smartphones held to a telescope eyepiece (afocal); it also handles DSLR, mirrorless and camcorder video and SER/AVI from astronomy cameras, tested on a few real clips and many simulated ones. If only part of a clip is usable, it keeps just the good seconds. For every region of the disc it finds the sharpest seconds across all clips, aligns and stacks them on a 2x drizzle grid, measures the blur and sharpens accordingly, removes part of the directional smear outside the lens's sharp zone, uses the Moon's own brightness map to calibrate any camera's tone curve, separates real surface colour from lens tint, and checks the result for common artefacts. No generative AI is used to add detail. Output: natural, mineral or monochrome, 16-bit TIFF and PNG.
 
 **Filming, in short:** 4K SDR video (30 or 60 fps), no digital zoom, disc filling 60-85% of the frame height, no clipped highlights, refocus before every clip, 8-10 minutes in total (2 minutes is the minimum). For a mineral Moon, shoot five or more clips of 1-3 minutes and let the Moon drift across the frame while recording.
 
-**Needs:** Python 3.9+ with `av opencv-python numpy pillow`, 8 GB RAM, 15 GB free disk, and an agent that can run commands on your computer and look at images. Tested on Windows 11 with real footage from one phone model (Galaxy Note 20) and one mono SER file, plus 73 simulated setups with known truth (phones, cameras, astronomy cameras, common and odd formats, bad skies). Real DSLR/mirrorless clips, other phones, colour astronomy cameras, tracking mounts, macOS and Linux are untested: reports are welcome.
+**Needs:** Python 3.9+ with `av opencv-python numpy pillow`, 8 GB RAM, 15 GB free disk, and an agent that can run commands on your computer and look at images. Tested on Windows 11 with the author's own footage (Galaxy Note 20, one mono SER file), one public clip each from a Canon 550D, a Canon 7D at 2500 mm, an iPhone 5s and a Sony Handycam, plus 77 simulated setups with known truth (phones, cameras, astronomy cameras, common and odd formats, bad skies). Untouched files straight from DSLR/mirrorless cameras, real HDR or Log footage, colour astronomy cameras, tracking mounts, macOS and Linux are untested: reports are welcome.
+
+**New in 1.4:** a bump that shifts the Moon mid-clip no longer ruins the picture, the bright limb is no longer trimmed or softened on one side, partly usable clips and discs larger than the frame are handled, and the final check reports a distorted disc. If you used 1.3, update and rerun sessions where the phone was touched.
 
 **Install:** put this folder in your agent's skills directory under the name `moon-video-stacking` (for Claude Code: `~/.claude/skills/moon-video-stacking/`). `moon-video-stacking.skill` is the same skill as a single file, for apps that import skills by upload.
 

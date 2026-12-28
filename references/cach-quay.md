@@ -56,10 +56,10 @@ Gói cả buổi trong khoảng 1 tiếng rưỡi. Mặt Trời trên Mặt Tră
 2. **Tắt HDR.** iPhone bật sẵn ở Cài đặt > Camera > Quay video > Video HDR. Quên tắt vẫn cứu được: công cụ tự nhận ra HDR kiểu HLG và PQ, thử bằng clip thật đổi sang hai kiểu đó thì sáng tối và màu khớp bản thường. Nhưng cùng mức nén thì kiểu PQ (HDR10, HDR10+) mất chi tiết mịn nhiều hơn hẳn (đo), và chưa có clip HDR quay thẳng từ điện thoại để kiểm.
 3. **Tắt mọi thứ "làm đẹp":** tối ưu cảnh bằng AI, siêu ổn định, bộ lọc, chế độ đêm. Ở ảnh chụp, máy Samsung nhận ra Mặt Trăng và tự thêm chi tiết từ zoom 25 lần trở lên khi bật "Trình tối ưu hóa cảnh"; chưa tìm được tài liệu nào nói video có bị vậy không, nên cứ tắt.
 4. **Không zoom số.** Zoom số chỉ phóng to pixel. Phóng to bằng thị kính, Barlow, hoặc ống tele quang học của máy.
-5. **Dùng chế độ quay chuyên nghiệp nếu có** để khóa ba thứ: phơi sáng, nét, cân bằng trắng. Không có thì nhấn giữ vào Mặt Trăng tới khi hiện khóa AE/AF rồi kéo giảm sáng. Quên khóa phơi sáng thì công cụ đo và bù được cho từng khung hình (giả lập: máy tự đổi sáng ±25% liên tục, ảnh ra chỉ còn lệch 2-3%). Quên khóa nét thì không cứu được những giây máy đang dò nét.
+5. **Dùng chế độ quay chuyên nghiệp nếu có** để khóa ba thứ: phơi sáng, nét, cân bằng trắng. Không có thì nhấn giữ vào Mặt Trăng tới khi hiện khóa AE/AF rồi kéo giảm sáng. Quên khóa phơi sáng thì công cụ đo và bù được cho từng khung hình (giả lập: máy tự đổi sáng ±25% liên tục, ảnh ra chỉ còn lệch 2-3%), nhưng máy tăng sáng tới cháy trắng thì những giây đó mất hẳn: một clip iPhone 5s thật dài 102 giây chỉ còn dùng được 20 giây vì vậy (đo). Quên khóa nét thì không cứu được những giây máy đang dò nét.
 6. **Phơi sáng:** ISO thấp nhất, giảm tới khi chỗ sáng nhất (thường là Tycho, Aristarchus hoặc cao nguyên phía rìa có nắng) còn thấy vân, chưa trắng bệt. Thà hơi tối còn hơn cháy: cháy thì mất hẳn, còn tối thì cộng nhiều frame sẽ kéo lên được. Tốc độ màn trập nên từ 1/100 giây trở nhanh (suy ra).
 7. **Đừng quay kiểu Log** (S-Log, C-Log, V-Log, N-Log, F-Log, Apple Log) nếu không thật cần: Mặt Trăng không có chênh sáng tới mức cần Log, mà Log dành ít mức hơn cho từng vùng sáng nên hạt hơn. Lỡ quay rồi thì thêm `--log` ở bước `probe.py`, ảnh ra không màu (giả lập).
-8. **Đồng hồ của máy phải đúng.** Công cụ đọc giờ quay trong file để tính pha và hướng của Mặt Trăng. Sai nhiều ngày thì công cụ phát hiện và đo lại từ ảnh, nhưng hướng bắc sẽ lệch vài độ. Đêm nguyệt thực thì giờ bắt buộc phải đúng.
+8. **Đồng hồ của máy phải đúng.** Công cụ đọc giờ quay trong file để tính pha và hướng của Mặt Trăng. Sai nhiều ngày hoặc file không ghi giờ thì công cụ đo lại từ ảnh, hướng bắc thường lệch dưới 3 độ (đo trên ba buổi thật bị giấu giờ), nhưng clip mờ hoặc quá ngắn thì có thể không chắc. Đêm nguyệt thực thì giờ bắt buộc phải đúng.
 
 ## Kính, thị kính và cỡ Mặt Trăng trong khung
 
@@ -71,7 +71,9 @@ Gói cả buổi trong khoảng 1 tiếng rưỡi. Mặt Trời trên Mặt Tră
 | 1160 px | khoảng 5 km |
 | 1700 px | khoảng 3,5 km |
 
-Với camera chính (1x) của điện thoại, độ phóng đại của kính khoảng 45 tới 65 lần cho đĩa cao 60 tới 85% khung (suy ra). Đĩa lớn hơn khung vẫn ghép được nếu các clip gộp lại phủ kín cả đĩa, nhưng mỗi vùng được ít giây hơn. Độ phóng đại bằng tiêu cự kính chia tiêu cự thị kính: kính 700 mm với thị kính 12 mm là 58 lần. Dùng camera 2x hoặc 3x của máy thì chia con số đó cho 2 hoặc 3. Đừng để đĩa chạm mép khung: phần nằm ngoài khung sẽ để đen. Quay nhiều clip, mỗi clip một phần đĩa rồi ghép lại thì chưa được thử.
+Với camera chính (1x) của điện thoại, độ phóng đại của kính khoảng 45 tới 65 lần cho đĩa cao 60 tới 85% khung (suy ra). Đĩa lớn hơn khung vẫn ghép được nếu các clip gộp lại phủ kín cả đĩa, nhưng mỗi vùng được ít giây hơn. Độ phóng đại bằng tiêu cự kính chia tiêu cự thị kính: kính 700 mm với thị kính 12 mm là 58 lần. Dùng camera 2x hoặc 3x của máy thì chia con số đó cho 2 hoặc 3. Đừng để đĩa chạm mép khung: phần không clip nào quay tới sẽ để đen. Quay nhiều clip, mỗi clip một phần đĩa rồi ghép lại thì được (giả lập: đĩa 1600 px trong khung 1080p, ba clip, hướng và cỡ đĩa đúng, sáng tối lệch 1%).
+
+**Cả Mặt Trăng phải nằm gọn trong vòng nhìn của thị kính.** Thấy mép tròn đen của thị kính cắt vào Mặt Trăng thì đổi thị kính tiêu cự dài hơn. Hai clip điện thoại thật tải trên mạng bị công cụ từ chối đúng vì lỗi này: chỗ bị cắt đổi liên tục theo tay cầm nên không đo nổi cỡ đĩa (đo).
 
 Khẩu độ quyết định trần chi tiết khi trời đẹp (suy ra, theo giới hạn Dawes): 50 mm khoảng 4 km, 70 mm khoảng 3 km, 114 mm khoảng 2 km, 150 mm khoảng 1,5 km, 200 mm khoảng 1 km. Nhiễu động không khí thường chặn ở 2 tới 4 km dù kính to đến đâu.
 
@@ -90,7 +92,7 @@ Khẩu độ quyết định trần chi tiết khi trời đẹp (suy ra, theo g
 
 ## Quay bằng máy ảnh DSLR hoặc mirrorless
 
-Mục này là **suy ra**, chưa có file quay thật từ máy ảnh để kiểm. Phần đọc file và cả chuỗi xử lý thì đã thử bằng clip giả lập có đáp án: H.264, HEVC, AV1, VP9, MJPEG, MPEG-2, ProRes; 8 hay 10-bit; 4:2:0, 4:2:2, 4:4:4; dải sáng hẹp hay đầy đủ; quét liên tục hay xen kẽ; pixel vuông hay không vuông; từ 480p tới 8K.
+Lời khuyên trong mục này phần lớn là **suy ra**. Cả chuỗi xử lý đã chạy trên hai clip thật tìm trên mạng (Canon 550D, và Canon 7D qua kính 2500 mm; cả hai đã dựng hoặc nén lại, không phải file gốc từ máy) và trên nhiều clip giả lập có đáp án: H.264, HEVC, AV1, VP9, MJPEG, MPEG-2, ProRes; 8 hay 10-bit; 4:2:0, 4:2:2, 4:4:4; dải sáng hẹp hay đầy đủ; quét liên tục hay xen kẽ; pixel vuông hay không vuông; từ 480p tới 8K.
 
 - **Cỡ đĩa trên cảm biến bằng tiêu cự chia 110.** Tiêu cự là của ống tele, hoặc của kính thiên văn khi gắn thẳng thân máy vào kính.
 
@@ -104,6 +106,7 @@ Mục này là **suy ra**, chưa có file quay thật từ máy ảnh để ki�
   Quay Full HD thì chia đôi. Máy có chế độ cắt khung (crop, Super 35, lấy pixel 1:1) thì bật lên: đĩa to hơn mà không phải zoom số.
 - Kiểu ảnh Standard hoặc Neutral; làm nét và khử nhiễu trong máy để thấp nhất; tắt Log, HDR và các chức năng tự cân sáng tối từng vùng.
 - Chỉnh tay hết: ISO thấp, tốc độ từ 1/100 giây trở nhanh, cân bằng trắng cố định, lấy nét tay ở màn hình phóng to 5-10 lần. Tắt chống rung khi đã đặt lên chân.
+- Đĩa to hơn khung thì quay vài clip, mỗi clip một phần, cho chồng lên nhau và phủ kín đĩa. Clip Canon 7D thật có đĩa cao gần gấp đôi khung, một clip 41 giây chỉ phủ được 84% phần có nắng, phần còn lại phải để đen (đo).
 - Chọn quay "p", đừng chọn "i" (1080i). Lỡ quay 1080i thì vẫn đọc được (công cụ tách hai nửa hình), nhưng mỗi nửa chỉ có nửa số dòng nên thiệt chi tiết. Video RAW (BRAW, CRM, N-RAW, ProRes RAW) chưa hỗ trợ: xuất ra ProRes 422 hoặc H.264 10-bit, giữ nguyên khung, không chỉnh gì.
 - Gắn thẳng vào kính hoặc dùng ống tele tốt thì vùng nét thường rộng hơn hẳn kiểu gí máy vào thị kính.
 
@@ -123,8 +126,8 @@ Cũng là **suy ra** và **giả lập**, mới có một file SER đơn sắc t
 - Muốn bản mineral moon: gần trăng tròn, vì phải có nắng cao trên khoảng 15 độ thì màu mới tin được.
 - Mặt Trăng càng cao càng tốt; sao nhấp nháy mạnh là không khí xáo động, quay cũng khó nét.
 - Ban ngày hoặc chạng vạng vẫn quay được: công cụ đo và trừ nền trời, ảnh ra không màu (giả lập). Vùng gần terminator kém hơn ban đêm vì chìm trong ánh sáng trời.
-- Mây mỏng trôi qua thì bỏ clip đó. Công cụ bù được độ sáng chung của từng khung, không bù được mây chỗ dày chỗ mỏng (giả lập: sáng tối còn lệch khoảng 10%).
+- Mây mỏng trôi qua thì vẫn dùng được: công cụ bù riêng từng vùng của từng khung (giả lập: mây che bớt tới 60%, chỗ dày chỗ mỏng, sáng tối chỉ còn lệch 2%), nhưng ảnh hạt hơn. Mây dày che hẳn thì bỏ clip đó.
 
 ## Điều chưa biết
 
-Các con số đo ở trên đến từ một điện thoại (Galaxy Note 20) và vài đêm. Điện thoại khác, máy ảnh DSLR và mirrorless, camera thiên văn màu, kính bám sao, đĩa lớn hơn khung hình thì mới thử bằng clip giả lập, chưa có dữ liệu thật. Người dùng có dữ liệu loại đó thì cứ chạy, xem kỹ từng ảnh kiểm tra, và ghi lại kết quả để bổ sung vào đây.
+Các con số đo ở trên phần lớn đến từ một điện thoại (Galaxy Note 20) và vài đêm. Máy khác mới có mỗi máy một clip thật: iPhone 5s, Canon 550D, Canon 7D, máy quay Sony Handycam. File gốc chép thẳng từ DSLR hay mirrorless, HDR, Log, camera thiên văn màu, kính bám sao thì mới thử bằng clip giả lập, chưa có dữ liệu thật. Người dùng có dữ liệu loại đó thì cứ chạy, xem kỹ từng ảnh kiểm tra, và ghi lại kết quả để bổ sung vào đây.

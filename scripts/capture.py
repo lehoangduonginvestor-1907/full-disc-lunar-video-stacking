@@ -55,9 +55,13 @@ hz = Vm > .5 * pk
 bx, by = xx[hz].mean(), yy[hz].mean()
 br = np.sqrt(hz.sum() * step ** 2 / np.pi)
 off = np.hypot(bx - fw / 2, by - fh / 2)
-print('Vùng sáng trên 50%%: tâm (%.0f, %.0f), bán kính %.0f px; tâm khung (%.0f, %.0f), lệch %.0f px' % (bx, by, br,
-    fw / 2, fh / 2, off))
-if off > .08 * fw:
+# Máy ảnh gắn thẳng vào kính thường không tối góc. Khi đó "vùng sáng" chỉ là chỗ Mặt Trăng đã đi qua, lệch tâm không nói lên điều gì
+vig = float((Vm[cov] < .6 * pk).mean()) > .05
+if vig:
+    print('Vùng sáng trên 50%%: tâm (%.0f, %.0f), bán kính %.0f px; tâm khung (%.0f, %.0f), lệch %.0f px' % (bx, by, br, fw / 2, fh / 2, off))
+else:
+    print('Chỗ Mặt Trăng đã đi qua sáng khá đều, chưa thấy mép tối của kính')
+if vig and off > .08 * fw:
     tips.append('Dịch điện thoại trên thị kính để vùng sáng về giữa khung: đang lệch %.0f px sang %s và %s.' % (off,
         'phải' if bx > fw / 2 else 'trái', 'xuống dưới' if by > fh / 2 else 'lên trên'))
 
@@ -119,10 +123,14 @@ if rim == rim and inn == inn:
             sy, rim, inn))
 
 # trôi và lệch nét
-v = [np.hypot(*np.polyfit(p[:, 0], p[:, 3:], 1)[0]) for c in ids for p in [sc.poses[c]] if len(p) > 3]
+far = lambda c: max(ml.spans(sc.clip[c]), key=lambda q: q[1] - q[0])  # đoạn dùng được dài nhất
+v = [np.hypot(*np.polyfit(p[:, 0], p[:, 3:], 1)[0]) for c in ids for t0, t1 in [far(c)] for p in [sc.poses[c]]
+    for p in [p[(p[:, 0] > t0 - .002) & (p[:, 0] < t1 + .002)]] if len(p) > 3]
 v = float(np.median(v)) if v else 0.
-print('Trôi: %.1f px/s%s' % (v, '' if v < .5 else ', đi hết nửa vùng sáng trong %.0f giây' % (br / v)))
-if v > .5:
+print('Trôi: %.1f px/s%s' % (v, '' if v < .5 or not vig else ', đi hết nửa vùng sáng trong %.0f giây' % (br / v)))
+if v > .5 and not vig:
+    tips.append('Mặt Trăng trôi %.0f px mỗi phút: chỉnh lại kính trước khi nó chạm mép khung.' % (60 * v))
+elif v > .5:
     tips.append('Chỉnh lại vị trí khoảng %.0f giây một lần để Mặt Trăng luôn nằm trong vùng sáng và nét.' % np.clip(.75 * min(br,
         sr) / v, 15, 120))
 s = {c: float(np.nanmedian(np.where(I[cl == i] & g[cl == i], (np.log(np.maximum(q,
@@ -134,7 +142,7 @@ w = [c for c, x in s.items() if x < .85]
 if w:
     tips.append('Lấy nét lại trước mỗi clip: %d/%d clip kém clip tốt nhất từ 15%% trở lên (%s). Khác biệt giữa các clip lớn hơn nhiều so với giữa các frame trong một clip.' % (len(w),
         len(ids), ', '.join(ml.short(c) for c in w[:6])))
-sec, long = sum(c['dur'] for c in C), sum(c['dur'] >= 40 for c in C)
+sec, long = sum(ml.secs(c) for c in C), sum(ml.secs(c) >= 40 for c in C)
 print('Tổng thời lượng dùng được: %.0f giây, %d/%d clip dài từ 40 giây' % (sec, long, len(C)))
 if sec < 480:
     tips.append('Quay thêm: mới có %.1f phút dùng được, nên gom ít nhất 8 phút.' % (sec / 60))

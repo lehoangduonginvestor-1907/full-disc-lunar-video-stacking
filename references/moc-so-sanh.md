@@ -43,3 +43,22 @@ Thời gian chạy đêm A trên máy 14 luồng CPU, 31 GB RAM: probe 7 giây, 
 Rìa đêm B mềm hơn hẳn đêm A, và đó là do nguồn: vùng nét của ống kính đêm đó chỉ rộng bằng hai phần ba đĩa, nên phần trên và phần dưới của Mặt Trăng chưa lần nào nằm trọn trong đó. Cùng một điện thoại mà vùng nét hai đêm khác nhau hơn hai lần, nên nhiều khả năng là do cách gá máy, khoảng cách tới thị kính hoặc lấy nét (chưa kiểm được cái nào).
 
 Đáng chú ý: đêm B chỉ có 6,7 phút nhưng chi tiết nhỏ nhất tính theo km ngang đêm A 24 phút, vì đĩa lớn hơn trong khung. Phóng to bằng quang học đáng hơn quay thêm phút.
+
+## Clip của máy khác
+
+Mỗi máy một clip công khai tìm trên mạng, chạy với tham số mặc định của bản 1.4. Dùng để biết một clip đơn lẻ từ loại máy đó ra được tới đâu; đêm A và B nhiều dữ liệu hơn hẳn nên đừng so ngang.
+
+| Đại lượng | Canon 550D | Canon 7D, kính 2500 mm | iPhone 5s gí thị kính | Sony Handycam |
+|---|---|---|---|---|
+| File | AVI 720p, phim đã dựng | MPEG-2 1080p, đã nén lại | MOV 1080p | MPEG-2 576 dòng, quét xen kẽ |
+| Dùng được | 34 trong 44 giây: cuối phim là ảnh tĩnh kèm chữ | 41 trong 45 giây | 20 trong 102 giây: máy tự tăng sáng tới cháy | 160 trong 218 giây: Mặt Trăng trôi khỏi khung |
+| Đường kính đĩa | 659 px, 92% chiều cao khung | 1984 px, 184% | 940 px, 87% | 479 px, 83% |
+| Keyframe căn được | 43 trong 43 | 52 trong 52 | 24 trong 24 | 200 trong 201 |
+| Sai số hiệu chuẩn sáng | 2,9% (XEM LẠI) | 0,6% | 1,3% | 0,9% |
+| Đích làm nét (ft) | 0,41 chu kỳ/px | 0,31 | 0,27 | 0,27 |
+| Nhiễu còn lại | 1,1 / 255 (XEM LẠI) | 0,54 | 0,65 (XEM LẠI: chỉ có 20 giây) | 0,28 |
+| Làm nét ở rìa so với trong đĩa | 1,00 lần | 1,29 lần; 46% rìa chỉ còn nhiễu | 0,98 lần; 57% rìa chỉ còn nhiễu | 1,13 lần |
+| Mục chưa đạt | nhiễu, hạt cỡ vệt giun, vạch đen sát mép bóng 10,5% (phim đã bị làm nét sẵn); vòng tròn người dựng phim vẽ cạnh đĩa vẫn còn trong ảnh | không có; 16% phần có nắng không được quay, để đen | nhiễu | không có |
+| Đo được độ nhòe của ống kính | không, đĩa đứng yên trong khung | không, quá ít dữ liệu | có: vùng nét chỉ rộng 389 px, đĩa 940 px | không, đĩa quá nhỏ |
+
+Sai số màu cỡ lớn: ba clip đầu từ ±0,04 trở lên, không đủ tin để làm mineral; Handycam ±0,007, ở mức phải xem kỹ, nhờ Mặt Trăng trôi hết chiều ngang khung trong lúc quay.

@@ -62,6 +62,8 @@ def measure(tl, a, b, D):
     n = len(tl.T)
     S, N, act = np.zeros((n, K)), np.zeros((n, K)), tl.act.copy()
     on = smooth(-D, 12, 52)
+    if getattr(tl, 'cover', None) is not None:
+        on = on * tl.cover  # chỗ không clip nào quay tới chỉ là nền mờ lấp vào, tính cả thì tưởng cả đĩa đang mờ
     hp = lambda q: (q - blur(q * on, 80) / np.maximum(blur(on, 80), .02)) * on
     pa, pb, mk = tl.pad(a * on), tl.pad(b * on), tl.pad(on)
     day = getattr(tl, 'day', None)
@@ -250,6 +252,7 @@ if __name__ == '__main__':
     D = lb.dist(z['e'])
     lit = lb.tab(lb.AW)
     tl.day = (sc.sun_alt() > -2).astype(np.float32)
+    tl.cover = z['cover'] if 'cover' in z.files else None
     ga, gb = to_gamma(A, B)
     ra, rb = ml.to_c(A), ml.to_c(B)
     r0 = ml.to_c((A + B) / 2)
@@ -305,7 +308,7 @@ if __name__ == '__main__':
         print('Xóa vòng giả quanh hố nhỏ: đang làm trên %.0f%% mặt đĩa (vùng phẳng)' % (100 * flat[D < -40].mean()))
     y = final(r0, (ua + ub) / 2, S, D, lit, e0, st, rho)
     n = (final(ra, ua, sa, D, lit, e0, st, rho) - final(rb, ub, sb, D, lit, e0, st, rho)) / 2
-    np.savez(W.path(a.out + '.npz'), y=y, noise=n, e=z['e'], raw=z['raw'], fr=fr, base=r0)
-    m = (D < -40) & (ml.to_c((A + B) / 2) > 40)
+    np.savez(W.path(a.out + '.npz'), y=y, noise=n, e=z['e'], raw=z['raw'], fr=fr, base=r0, **({} if tl.cover is None else {'cover': tl.cover}))
+    m = (D < -40) & (tl.cover is None or tl.cover > .98) & (ml.to_c((A + B) / 2) > 40)
     print('Nhiễu còn lại %.2f / 255 trên đĩa (đo từ hai nửa độc lập, chưa tính khử nhiễu) | đã ghi %s.npz | %.0f giây' % (n[m].std() * 1.05,
         a.out, time.time() - T0))

@@ -4,7 +4,7 @@
   python check.py --work W --compare A.tif B.tif --out so.png   hai phương án cạnh nhau, cùng vùng, phóng 250%
 
 Số đo chỉ bắt được lỗi đã biết. Viền kép, vệt giun, cặp màu giả chỉ lộ ở 100-250% nên luôn phải mở hai tờ crop ra nhìn."""
-import argparse, os, struct
+import argparse, copy, os, struct
 import numpy as np, cv2
 import moonlib as ml
 from moonlib import blur, smooth
@@ -225,27 +225,52 @@ def rings(R, Y, most=40):
 def rim(R, n=192):
     """Mức làm nét ở rìa sáng so với trong đĩa: chi tiết cỡ 3-5 px video mạnh lên bao nhiêu lần từ ảnh stack tới ảnh đã làm nét, trung vị
     các ô ở rìa chia cho trung vị các ô bên trong. Rìa không bao giờ nét hơn trong đĩa, nên dưới 1 nghĩa là rìa bị làm nét thiếu.
-    None = quá ít ô để đo"""
+    Chỉ tính ô có tín hiệu gấp đôi nhiễu: chỗ ống kính làm mờ hẳn thì không có gì để làm nét. -> (số lần, phần ô ở rìa còn tín hiệu);
+    số lần = None khi quá ít ô để đo"""
     lb = R.lb
     tl = Tiles(lb.SZ // 2, lb.R0 / 2, n)
     on = ml.smooth(-R.D, 12, 40)  # chỉ đo trên mặt đĩa thật, không dính đường biên
     low = np.maximum(blur(on, 30), .02)
-    P = [tl.pad(((q - blur(q * on, 30) / low) * on).astype(np.float32)) for q in (ml.to_c(R.raw), R.y0)]
+    P = [tl.pad(((q - blur(q * on, 30) / low) * on).astype(np.float32)) for q in (ml.to_c(R.raw), R.y0, R.noise)]
     area, r = tl.pad(on), tl.rc / tl.R2
     a = np.degrees(np.arctan2(*(tl.c - tl.SZ / 2).T))
     near = abs((a - R.sc.J['sun_dir'] + 180) % 360 - 180) < 75
     cy, cx = np.clip(tl.c, 0, tl.SZ - 1).astype(int).T
     k = (tl.FR > .2) & (tl.FR < .3)
-    g = [[], []]
+    g, seen = [[], []], [0, 0]
     for i in np.nonzero(tl.act & near & (((r < .8) & (R.h[cy, cx] > 8)) | ((r > .9) & (r < 1.02))))[0]:
         p = tl.at(i)
         if (area[p] * tl.WE).sum() > .2 * tl.WE.sum():
-            u, v = [(abs(np.fft.rfft2(q[p] * tl.WE)[k]) ** 2).sum() for q in P]
-            g[int(r[i] > .85)].append(np.sqrt(v / max(u, 1e-9)))
-    return float(np.median(g[1]) / np.median(g[0])) if min(map(len, g)) > 3 else None
+            u, v, m = [(abs(np.fft.rfft2(q[p] * tl.WE)[k]) ** 2).sum() for q in P]
+            seen[int(r[i] > .85)] += 1
+            if v > 5 * m:
+                g[int(r[i] > .85)].append(np.sqrt(v / max(u, 1e-9)))
+    return float(np.median(g[1]) / np.median(g[0])) if min(map(len, g)) > 3 else None, len(g[1]) / seen[1] if seen[1] else 1.
+
+
+def shape(Y, lb, seen=None):
+    """Rìa sáng trong ảnh có nằm đúng trên vòng tròn mà mọi phép tính (góc nắng, nền trời, hồ sơ rìa) dựa vào không.
+    Các khung có thể khớp nhau hết mà vẫn cùng khớp vào một ảnh mốc bị kéo méo. -> % bán kính mà 90% số góc không vượt quá, hoặc None"""
+    a, q = np.arange(0, lb.NT, 20), np.linspace(.8, 1.14, int(.34 * lb.R0) + 1)
+    a = a[lb.AW[a] > .9]
+    m = [(lb.C + q * lb.R0 * f(lb.TH[a])[:, None]).astype(np.float32) for f in (np.cos, np.sin)]
+    P = cv2.remap(Y.astype(np.float32), *m, cv2.INTER_LINEAR)
+    top = np.percentile(P[:, q < 1], 90, axis=1)
+    ok = top > .25 * np.median(top)
+    if seen is not None:
+        ok &= cv2.remap(seen.astype(np.float32), *m, cv2.INTER_LINEAR)[:, (q > .9) & (q < 1.1)].min(1) > .98
+    if ok.sum() < 20:
+        return None
+    return 100 * float(np.percentile([abs(q[np.nonzero(p > .45 * t)[0][-1]] - 1) for p, t in zip(P[ok], top[ok])], 90))
 
 
 def report(R, img, stem, style, opts={}):
+    seen = np.ones(R.D.shape, bool)
+    if R.cover is not None:  # chỗ không clip nào quay tới thì để đen, không chấm
+        R = copy.copy(R)
+        seen = R.cover > .98
+        R.D, R.h = np.where(seen, R.D, 99).astype(np.float32), np.where(seen, R.h, -50).astype(np.float32)
+        R.Ds = R.st.down(R.D / R.ks)
     lb, ks, D, h = R.lb, R.ks, R.D, R.h
     r = lb.r
     Y = img @ LUM
@@ -261,7 +286,7 @@ def report(R, img, stem, style, opts={}):
     ms, ss = img[sky].mean(0) * 255, img[sky].std(0) * 255
     gate('nền trời', float(max(np.ptp(ms) * 1.5, ss.max())), .6, 1.5,
         'B G R trung bình %.1f %.1f %.1f, dao động %.2f (thang 255)' % (*ms, ss.max()))
-    n = (h < -8) & (r < lb.R0 - 6)
+    n = (h < -8) & (r < lb.R0 - 6) & seen
     if n.sum() > 5000:
         v = Y[n].mean() * 255 - ms.mean()
         gate('phía đêm', v, 1.5, 4., 'sáng hơn trời %.2f, dao động %.2f' % (v, Y[n].std() * 255))
@@ -277,30 +302,39 @@ def report(R, img, stem, style, opts={}):
     gate('bóng bị bệt đen', v, .6, 1.5, '%.2f%% vùng có nắng rơi xuống <= 4/255' % v)
     v = 100 * float((Y[day] > .93).mean())
     gate('vùng sáng bị ép bẹt', v, .3, 1.5, '%.2f%% vùng có nắng trên 0,93' % v)
+    v = shape(Y, lb, None if R.cover is None else seen)
+    if v is not None:
+        gate('hình đĩa', v, 2., 4., 'rìa sáng lệch khỏi vòng tròn %.1f%% bán kính (bản tốt 0,2-1,3; bản căn nhầm vào ảnh mốc bị kéo méo: 8)' % v)
     th = (np.arange(lb.NT) * lb.DT)
-    P = lb.polar(Y.astype(np.float32), R.e)
+    P = lb.polar((Y * seen).astype(np.float32), R.e)
+    if R.cover is not None:
+        P[lb.polar(seen.astype(np.float32), R.e) < .98] = np.nan
     d = lb.RR
     prof, i = [], np.radians(R.sc.J['phase'])
     j = float(np.clip(lb.R0 / 900, .45, 1))  # đĩa nhỏ: so với chỗ gần rìa hơn, không thì đo nhầm địa hình sáng dần ra rìa
     for a in np.arange(-80, 80, 10):
         k = abs((th - R.sc.J['sun_dir'] - a - 5 + 180) % 360 - 180) < 5
-        m = np.median(P[k], 0)
+        if np.isnan(P[k][:, (d > -45 * j) & (d < -3)]).any(1).mean() > .5:
+            continue  # quá nửa cung này không clip nào quay tới
+        m = np.nanmedian(P[k], 0)
         # trăng khuyết nhiều thì mặt đất vốn sáng dần ra rìa (Lommel-Seeliger), đừng tính đó là vòng sáng giả
         q = np.minimum(1 + d / lb.R0, .9995)
         z = np.sqrt(1 - q * q)
         m0 = np.maximum(np.sin(i) * q * np.cos(np.radians(a + 5)) + z * np.cos(i), 1e-3)
         m = m / (m0 / (m0 + z)) ** (np.clip((R.sc.J['phase'] - 60) / 40, 0, 1) / 2.2)
         prof.append((np.median(m[(d > -45 * j) & (d < -28 * j)]), m))
-    lo = .15 * np.median([v[0] for v in prof])
+    lo = .15 * np.median([v[0] for v in prof] or [0])
     prof = np.array([m / v for v, m in prof if v > max(lo, 1e-3)] or [np.ones(len(d))])
     z = prof[:, (d > -22 * j) & (d < -3)]
     v = float(np.median(z.max(1)))
     gate('vòng sáng ở rìa', v, 1.10, 1.2, 'sát rìa so với bên trong: trung vị các góc %.2f, góc nặng nhất %.2f' % (v,
         z.max()))
-    v = rim(R)
+    v, m = rim(R)
     if v:
-        gate('làm nét ở rìa', v, .9, .75,
-            'chi tiết ở rìa được làm rõ bằng %.2f lần trong đĩa (bản tốt 1,0-1,35; bản lỗi rìa mờ 0,64-0,77)' % v, False)
+        gate('làm nét ở rìa', v, .9, .75, 'chi tiết ở rìa được làm rõ bằng %.2f lần trong đĩa (bản tốt 1,0-1,35; bản lỗi rìa mờ 0,64-0,77)' % v +
+            ('' if m > .75 else '; %.0f%% rìa chỉ còn nhiễu nên không làm nét được, đó là do nguồn' % (100 - 100 * m)), False)
+    elif m < .5:  # rìa có được quay, nhưng chi tiết nhỏ ở đó chìm trong nhiễu
+        rows.append(('', 'làm nét ở rìa', 'rìa chỉ còn nhiễu ở cỡ chi tiết nhỏ nên không làm nét được: do nguồn (ống kính mờ ở rìa, rung, hoặc ít frame)'))
     out = (D > 6) & (D < 14) & (lb.tab(lb.AW) > .9)
     v = float(Y[out].mean() * 255 - ms.mean())
     gate('quầng ngoài rìa', v, 1., 3., 'sáng hơn trời %.2f' % v)

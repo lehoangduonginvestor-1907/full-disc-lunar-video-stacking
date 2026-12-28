@@ -39,7 +39,8 @@ def scan(a):
     return cid, o
 
 def scan_all(work, sc, rp, name):
-    J = [(i, float(t), float(t) + 8, rp) for i in sc.ids for t in np.arange(0, sc.clip[i]['dur'], 8.)]
+    J = [(i, float(t), float(t) + 8, rp) for i in sc.ids for t in np.arange(0, sc.clip[i]['dur'], 8.)
+        if any(a < t + 8 and b >= t for a, b in ml.spans(sc.clip[i]))]
     R = {}
     with ml.pool(work, ml.workers(.7)) as ex:
         for c, o in ex.map(scan, J):
@@ -466,6 +467,21 @@ def reach(s, dark):
     v[lab[~no]] = s[~no]
     return np.where(no & dark, v[lab], s)
 
+def stray(sc, ref, m, nm, q):
+    """phần diện tích sáng của khung nằm ở chỗ phải tối đen (trời ngoài đĩa, phía đêm). Khung Mặt Trăng thật, kể cả lúc chìm nửa đĩa vào mép thị kính, ra
+    dưới 0,05 (hơn 2000 khung, chỉ hai khung vượt và cả hai là lúc máy bị đụng); ảnh tĩnh nhiều mẩu trăng chèn vào phim đã dựng thì từ 0,16. Không thể
+    chỉ nhìn chỗ khớp, vì một mẩu có thể khớp hoàn hảo; cũng không thể bỏ khung vì nhiều chỗ không khớp, vì khung chìm nửa đĩa vẫn còn nửa kia dùng được"""
+    r = np.hypot(sc.grid.GX - (sc.S - 1) / 2, sc.grid.GY - (sc.S - 1) / 2)
+    dark = (r > sc.R + 20) | (r < sc.R) & (sc.sun_alt(sc.N, sc.R / ml.H) < -12)
+    n, s = sc.inside(nm, 8), q[..., 2]
+    top = np.percentile(ref.lw[m], 90)
+    g = n & m & (q[..., 0] > .4)
+    k = np.median(s[g] / np.maximum(ref.lw[g], 5)) if g.sum() > 8 else s[n].max() / top if n.any() else 1.
+    low = np.percentile(s[n & dark], 25) if (n & dark).sum() > 8 else 0.  # trời hửng dần trong lúc quay: phần sáng đều đó không phải hình chèn
+    b = n & (s > .35 * k * top + max(low, 0))
+    return (b & dark).sum() / max(b.sum(), 1)
+
+
 def rank(sc, K, ref):
     """điểm nét từng nút, chuẩn hóa theo trung vị của chính nút đó, làm mượt 1,6 nút và 3 cửa sổ -> hạng 0..1"""
     m = ref.w > .75
@@ -477,11 +493,17 @@ def rank(sc, K, ref):
         warnings.simplefilter('ignore')
         base = np.nanmedian(np.where(A > .25, A, np.nan), 0)
     base = np.where(np.isfinite(base), base, 1)
+    far = {c: np.array([stray(sc, ref, m, x, y) for x, y in zip(K[f'{c}|nm'], K[f'{c}|q'])]) for c in ids}
+    usual = np.median(np.concatenate(list(far.values())))  # mây sáng, bóng ma của kính, đèn nằm suốt trong khung: lúc nào cũng có thì đừng bỏ
     Q, key = [], []
     for c in ids:
         q0, d, nm = K[f'{c}|q'][..., 0], K[f'{c}|d'], K[f'{c}|nm']
         ins = sc.inside(nm, 40 * sc.rn / 1000)
         w = ((np.hypot(d[..., 0], d[..., 1]) < 1) & (q0 > .2) & m & ins).astype(np.float32) * ref.w.astype(np.float32)
+        fake = far[c] > .05 + usual
+        w *= ~fake[:, None, None]
+        if fake.any():
+            print('  %s: bỏ %d/%d cửa sổ vì có ánh sáng ở chỗ phải là trời đêm (hình chèn thêm, đèn, vật che kính)' % (c, sum(fake), len(fake)))
         s = np.stack([b((a / base).astype(np.float32) * v, 1.6) / np.maximum(b(v, 1.6), 1e-6) for a, v in zip(q0, w)])
         cov = np.stack([b(v, 1.6) for v in w])
         s = np.where((cov < .02) | ~ins, 0, s)
@@ -518,7 +540,7 @@ if __name__ == '__main__':
     part = sc.J.get('part')  # đĩa lớn hơn khung: phải lấy cửa sổ của mọi clip và khởi đầu bằng ảnh ghép thì mới phủ hết mặt đĩa
     top = sorted(sc.ids, key=lambda i: -sc.clip[i]['sharp'])[:None if part else 5]
     nw = [24] if len(top) == 1 else [max(2, int(np.ceil(36 / len(top))))] * len(top) if part else [8] + [int(np.ceil(16 / (len(top) - 1)))] * (len(top) - 1)
-    base = [(c, float(t)) for c, n in zip(top, nw) for t in np.linspace(1, max(sc.clip[c]['dur'] - 2, 1.1), n)]
+    base = [(c, float(ml.spot(sc.clip[c], x))) for c, n in zip(top, nw) for x in np.linspace(1, max(ml.secs(sc.clip[c]) - 2, 1.1), n)]
     first = lambda c, t0: next(((Y, c, t) for t, Y, U, V in ml.frames(sc.clip[c]['path'], t0, 1e9, key=True)), None)
     q = first(rid, rt - .01)
     q = sc.mosaic([s for s in [q] + [first(*b) for b in base] if s]) if part else sc.canon(q[0], sc.nodes_map(*q[1:]))
@@ -533,7 +555,17 @@ if __name__ == '__main__':
         lap('ảnh mốc tạm, vòng %d: %d cửa sổ, phần dư %.2f px' % (it + 1, len(L), np.median([l[2] for l in L])))
     K = scan_all(a.work, sc, 'ref0.npy', 'keys0.npz')
     ref = sc.ref('ref0.npy')
-    lap('đã căn %d keyframe' % sum(len(K[f'{c}|t']) for c in sc.ids if f'{c}|t' in K))
+    fit = []  # độ khớp của từng keyframe, chỉ tính phần đĩa nằm trong khung
+    for c in sc.ids:
+        for q, nm in zip(K.get(f'{c}|q', []), K.get(f'{c}|nm', [])):
+            k = (ref.w > .8) & sc.inside(nm, 8)
+            fit += [np.median(q[..., 0][k])] if k.sum() > 5 else []
+    fit = np.array(fit)
+    lap('đã căn %d/%d keyframe' % ((fit > .15).sum(), len(fit)))
+    if (fit > .15).sum() < min(3, max(len(fit), 1)):  # clip 2 giây chỉ có 2 keyframe, vẫn làm được
+        raise SystemExit('Gần như không keyframe nào khớp được với ảnh mốc: clip quá mờ hoặc rung quá mạnh, hoặc các clip không cùng một buổi quay. Xem geometry.png và probe.png, bỏ clip lạ rồi chạy lại.')
+    if (fit > .15).mean() < .7:
+        print('  XEM LẠI: hơn 30% keyframe căn không khớp với ảnh mốc. Kiểm tra calibrate.png; ảnh mốc bị nhòe đôi thì bỏ bớt clip rung lắc nặng.')
     use = [sc.clip[i] for i in sc.ids]
     tone, tname = anchor(a.tone, use, slope_of(sc, K, ref) if a.tone == 'auto' and any(c.get('raw') for c in use) else None)
     s, kn, sl, Vg, ex_, n = photocal(sc, K, ref, tone, moon_light(sc, ref))

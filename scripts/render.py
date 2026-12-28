@@ -136,16 +136,17 @@ def ratios(v, wb):
 
 
 # ------------------------------------------------------------------ tông
-def deveil(y, ks, h, D, veil=1., cap=.30):
+def deveil(y, ks, h, D, veil=1., cap=.30, seen=True):
     """trừ lớp sáng tán xạ mỏng phủ phía đêm, để trời và phía đêm tối đều mà không cắt bóng gần terminator"""
     L = ml.to_L(y)
     # vùng nắng xiên 2-4 độ càng tối thì càng ít thứ được phép trừ, nếu không bóng miệng hố ở đó bị bệt đen
-    k = (h > 2) & (h < 4) & (D < -15 * ks)
-    q = float(np.clip(.07 * np.median(L[k]) / cap, .05, 1)) if k.sum() > 500 else 1.
+    k = (h > 2) & (h < 4) & (D < -15 * ks) & seen
+    # không có vùng ấy (trăng tròn, nguyệt thực, chỉ quay phần sáng) thì cũng không có phía đêm nào để làm sạch: phần tối trên đĩa là thật
+    q = float(np.clip(.07 * np.median(L[k]) / cap, .05, 1)) if k.sum() > 500 else .05
     q = max(q * veil, 1e-3)
     c = cap * q
     v = blur(cv2.erode(blur(L, 3), ell(max(8, round(30 * ks)))), 20 * ks)
-    n = ((h < -5) & (D < -8 * ks)).astype(np.float32)
+    n = ((h < -5) & (D < -8 * ks) & seen).astype(np.float32)
     if n.sum() > 5000:
         # Nơi chưa có nắng thì không có gì để giữ: mây mỏng, bóng ma của kính, trời còn sáng, nhiễu cộng dồn làm cả vùng ấy sáng đều lên
         # thì trừ đúng mức trung bình đo được, và cho phép trừ tới mức đó ở sát terminator
@@ -195,8 +196,11 @@ class Render:
         s.rho = float(np.clip(.48 / z['fr'], .6, 3)) if 'fr' in z.files else 1.
         s.D = s.lb.dist(s.e)
         s.mask = s.lb.mask(s.raw, s.e)
+        s.cover = z['cover'] if 'cover' in z.files else None  # chỗ không clip nào quay tới, xem merge.py
+        if s.cover is not None:
+            s.mask = s.mask * s.cover
         s.h = sc.sun_alt()
-        s.y = deveil(s.y0, s.ks, s.h, s.D, veil)
+        s.y = deveil(s.y0, s.ks, s.h, s.D, veil, seen=True if s.cover is None else s.cover > .98)
         # Chỗ nắng cao không có bóng, chi tiết chỉ chênh vài mức sáng nên trông mềm hơn vùng terminator: nâng nhẹ dải 3-12 px ở đó.
         # Đây là phép tuyến tính nên không sinh thêm viền như khi tăng --strength
         b = lambda q: blur(s.y * s.mask, q * s.rho) / np.maximum(blur(s.mask, q * s.rho), .05)
@@ -218,7 +222,7 @@ class Render:
     def __call__(s, style='natural', sat=1., contrast=1., exposure=1., key='s', ped=.010, top=.972):
         """-> BGR 0..1 mã hóa gamma"""
         if style == 'raw':
-            x = np.clip(ml.to_c(s.raw) * .74 / 255, 0, 1)
+            x = np.clip(ml.to_c(s.raw) * .74 / 255 * (1 if s.cover is None else s.cover), 0, 1)
             return ped + (1 - ped) * np.stack([x] * 3, -1)
         if style == 'sharp':
             x = np.clip(np.maximum(s.y0, 0) * .74 / 255 * s.mask, 0, 1)

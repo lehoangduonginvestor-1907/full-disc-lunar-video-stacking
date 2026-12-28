@@ -215,7 +215,8 @@ if __name__ == '__main__':
     r, az = np.hypot(*c.T) / sc.R, np.degrees(np.arctan2(-c[:, 0], c[:, 1]))
     if not use:
         print('CHƯA ĐO ĐƯỢC độ nhòe của ống kính, vì %s. sharpen.py sẽ bỏ qua bước gỡ nhòe; đừng đọc gì từ %s.png.' % (
-            'Mặt Trăng gần như đứng yên trong khung' if span < .04 else 'có quá ít dữ liệu (%d keyframe)' % sum(len(j[3]) for j in J), a.out))
+            'Mặt Trăng gần như đứng yên trong khung' if span < .04 else 'hai nửa dữ liệu cho kết quả lệch nhau (sai số %.2f, cần dưới 0,25): '
+            'có quá ít keyframe (%d), hoặc đĩa nhỏ, ít chi tiết' % (err[3], sum(len(j[3]) for j in J)), a.out))
         print('Đã ghi %s.npz, %s.png | %.0f giây' % (a.out, a.out, time.time() - T0))
         raise SystemExit
     print('Độ nét còn trong ảnh trộn so với chỗ nét nhất của khung, chi tiết cỡ 8 px (hướng kém nhất / hướng tốt nhất):')

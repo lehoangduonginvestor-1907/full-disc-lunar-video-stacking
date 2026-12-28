@@ -33,6 +33,35 @@ disk = (lb.r < lb.R0 + 6) & (sc.sun_alt() > 0)  # chỉ tính phần có nắng
 
 tot = sum(np.array(z[b]) for z in Z for b in range(nb))
 Lall = g(tot.real) / np.maximum(g(tot.imag), 1e-3)
+
+
+def patch(L):
+    """Đĩa lớn hơn khung hình mà các clip chưa phủ hết: mép chỗ có dữ liệu là một bậc nhảy răng cưa, bộ lọc nào chạy qua cũng sinh viền. Lấp chỗ trống
+    bằng nền mờ nối liền với xung quanh, và trả về mặt nạ tắt dần để render.py cho ảnh tối đi trước khi tới mép. -> (L đã lấp, mặt nạ hoặc None)"""
+    # đếm các cửa sổ có mặt trong stack, theo vị trí khung hình chứ không theo trọng số: phía đêm cũng có trọng số gần bằng 0
+    K, z, log = np.load(W.path('keys.npz')), np.load(W.path('rank.npz')), np.load(W.path(a.inp + '_log.npy'))
+    j = np.unique(log[log[:, 4] == 1, 0]).astype(int)
+    c = sum(sc.inside(K[i + '|nm'][z['idx'][j[z['clip'][j] == i]]], 40 * sc.rn / 1000).sum(0) for i in sc.ids if i + '|nm' in K).astype(np.float32)
+    # có từ 8 cửa sổ trở lên là đủ dùng, dù chỗ khác được quay lâu hơn gấp trăm lần
+    full = min(c.max(), 80)
+    bare = (sc.grid.dense(ml.blur(np.minimum(c / full, 1), 1.), 2 * sc.S) < .1) & (lb.r < lb.R0 + 6)
+    day = disk & (sc.sun_alt() > 2)
+    if (bare & day).sum() < .002 * day.sum():
+        return L, None
+    ks, n = sc.R / 580, L.shape[0]
+    k = (~bare & (lb.r < lb.R0 + 6)).astype(np.float32)
+    q4 = lambda x: cv2.resize(x.astype(np.float32), (n // 4, n // 4), interpolation=cv2.INTER_AREA)
+    k4, l4, P = q4(k), q4(L * k), 0.
+    for i, q in enumerate((90, 30, 10, 3.5, 1.2)):
+        b = ml.blur(k4, q * ks)
+        v = ml.blur(l4, q * ks) / np.maximum(b, 1e-4)
+        P = v if i == 0 else P + (v - P) * ml.smooth(b, .02, .25)
+    far = cv2.distanceTransform((~bare).astype(np.uint8), cv2.DIST_L2, 5)
+    print('Có %.0f%% phần đĩa có nắng không clip nào quay tới: để đen, mép làm mờ dần. Muốn đủ đĩa thì quay thêm clip vào chỗ ấy' % (100 * (bare & day).sum() / day.sum()))
+    return np.where(k > 0, L, cv2.resize(P, (n, n), interpolation=cv2.INTER_CUBIC)), ml.smooth(ml.blur(far, 12 * ks), 14 * ks, 50 * ks).astype(np.float32)
+
+
+Lall, cover = patch(Lall)
 top = sum(np.array(z[b]) for z in Z for b in range(min(2, nb)))
 top = (g(top.real) + .5 * Lall) / (g(top.imag) + .5)
 e = lb.contour(top)
@@ -126,8 +155,12 @@ for b in range(1, nb):  # hướng tệ nhất và hướng tốt nhất của m
     print('nhóm %d: độ nét so nhóm 0, hướng nhòe nhất' % b, np.median(lo, 0), '| hướng nét nhất', np.median(hi, 0))
 YA, YB = tl.apply([q for x in X for q in x], mix)
 raw = raw.real / np.maximum(raw.imag, 1e-3)
+if cover is not None:
+    raw = np.where(cover < 1, Lall, raw)
 # đưa về cùng mức sáng để mọi ngưỡng ở bước sau dùng chung
-day = (sc.sun_alt() > 3) & (D < -20)
+day = (sc.sun_alt() > 3) & (D < -20) & (cover is None or cover > .98)
+if not day.any():
+    raise SystemExit('Phần đĩa quay được quá hẹp để dựng ảnh. Quay thêm clip vào các chỗ khác của Mặt Trăng rồi chạy lại từ bước 1.')
 level = float(np.percentile(((YA + YB) / 2)[day], 99.5))
 k = LREF / level
 YA, YB, raw = YA * k, YB * k, raw * k
@@ -137,6 +170,6 @@ plain = ml.blur(np.maximum(raw, 0).astype(np.float32), 1.)
 dark = (1 - ml.smooth(ml.to_c(plain), 8, 20)) * (1 - lb.tab(lb.AW) * ml.smooth(D, -12, -4))
 cut = (dark * np.minimum(plain - (YA + YB) / 2, 0)).astype(np.float32)
 YA, YB = YA + cut, YB + cut
-np.savez(W.path(a.out + '.npz'), A=YA, B=YB, e=e, raw=raw.astype(np.float32))
+np.savez(W.path(a.out + '.npz'), A=YA, B=YB, e=e, raw=raw.astype(np.float32), **({} if cover is None else {'cover': cover}))
 print('Mức sáng vùng sáng nhất %.0f, nhân %.2f để về mức chuẩn | đã ghi %s.npz | %.0f giây' % (level, k, a.out,
     time.time() - T0))

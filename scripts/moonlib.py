@@ -18,7 +18,7 @@ if _lack:
     raise SystemExit('Máy thiếu thư viện Python: %s. Hỏi người dùng rồi cài bằng lệnh:\n  "%s" -m pip install %s' % (', '.join(_lack), sys.executable, ' '.join(_lack)))
 import numpy as np, cv2
 
-VERSION = '1.3.0'  # phải trùng với "version" trong SKILL.md; probe.py tự so hai số này
+VERSION = '1.4.0'  # phải trùng với "version" trong SKILL.md; probe.py tự so hai số này
 CTX = multiprocessing.get_context('spawn')  # cùng một cách mở tiến trình trên Windows, macOS, Linux
 np.set_printoptions(precision=2, suppress=True, linewidth=200)
 
@@ -161,6 +161,30 @@ def window(c):
     return KEY_GAP if g > SPARSE else max(g, KEY_GAP)
 
 
+def spans(c):
+    """các đoạn [từ, tới] (giây) dùng được của clip c. probe.py bỏ ra đoạn Mặt Trăng đã ra khỏi khung, đoạn cháy sáng, đoạn chữ hay ảnh chèn thêm"""
+    return c.get('spans') or [[0., c['dur']]]
+
+
+def secs(c):
+    """số giây dùng được của clip c"""
+    return sum(b - a for a, b in spans(c))
+
+
+def spot(c, x):
+    """giây trong file ứng với giây thứ x tính trên phần dùng được"""
+    for a, b in spans(c):
+        if x <= b - a:
+            return a + x
+        x -= b - a
+    return b
+
+
+def run_end(c, t):
+    """giây cuối của đoạn dùng được có chứa giây t. Qua bên kia một đoạn đã bỏ thì Mặt Trăng có thể đã được chỉnh về chỗ khác, đừng nối hai bên"""
+    return next((b for a, b in c['spans'] if a - 2e-3 <= t <= b + 2e-3), t) if c.get('spans') else 1e9
+
+
 def _square(s):
     """chiều ngang của khung khi pixel đã vuông; băng HDV và AVCHD ghi 1440x1080 nhưng phải xem ở 1920x1080"""
     a = s.sample_aspect_ratio
@@ -265,30 +289,48 @@ def _raw16(f, k):
     return [np.clip(y, 0, 255).astype(np.uint8)] + [np.clip(v + 128.5, 0, 255).astype(np.uint8) for v in c]
 
 
-def sky_lut(black, sky, hi=0., log=False):
+def sky_lut(black, sky, hi=0., log=False, ref=None):
     """Bảng đổi mức sáng cho video có nền trời không đen: trời còn sáng, hoặc quay kiểu Log (đen nằm ở khoảng 8-15% thang).
     Trừ nền trời trong ánh sáng tuyến tính rồi mã hóa lại gamma 2,2, nên các bước sau thấy một video bình thường trên nền đen.
     Chỗ tối hơn nền trời (do nhiễu) được ghi đối xứng xuống dưới mức đen 16 và Scene.LIN đọc lại thành số âm. Cắt cụt ở 0 thì trung bình của
     nhiễu lệch lên, phía đêm hiện thành một mảng xám.
-    Log: các hãng dùng đường cong gần giống nhau, một nấc 10 lần sáng cao khoảng 26% thang; phần sai khác để calibrate.py tự đo"""
+    Log: các hãng dùng đường cong gần giống nhau, một nấc 10 lần sáng cao khoảng 26% thang; phần sai khác để calibrate.py tự đo
+    ref: nền trời lúc tối nhất của clip. Thang sáng tính theo số này để mọi khung cùng một thang, kể cả khi trời sáng dần lên"""
     top = 219. if black else 255.
     y = np.clip((np.arange(256.) - black) / top, 0, None)
     f = (lambda v: 10 ** (v / .2556)) if log else (lambda v: v ** 2.2)
-    a = f(y) - f(sky / top)
-    a *= .53 / (f(hi / top) - f(sky / top)) if log else 1 / (1 - f(sky / top))
+    a, r = f(y) - f(sky / top), f((sky if ref is None else ref) / top)
+    a *= .53 / (f(hi / top) - r) if log else 1 / (1 - r)
     return np.clip(16 + 219 * np.sign(a) * np.minimum(np.abs(a), 1.1) ** (1 / 2.2) + .5, 0, 255).astype(np.uint8)
+
+
+class Sky:
+    """bảng trừ nền trời của một clip. at = [các giây, nền trời ở giây đó] khi trời sáng lên hay tối đi ngay trong lúc quay (chạng vạng):
+    trừ một số chung thì chỉ cần trời sáng thêm 5% là phần còn lại đã đủ sáng để che mất rìa Mặt Trăng"""
+
+    def __init__(s, black, sky, hi=0., log=False, at=None):
+        s.a, s.at, s.T = (black, sky, hi, log), at, {}
+
+    def __call__(s, t):
+        b, sky, hi, log = s.a
+        k, ref = (round(4 * float(np.interp(t, *s.at))) / 4, min(s.at[1])) if s.at else (sky, sky)  # thang theo lúc trời tối nhất: không vượt trần
+        if k not in s.T:
+            s.T[k] = sky_lut(b, k, hi, log, ref)
+        return s.T[k]
 
 
 _SKY = {}
 
 
-def _clip_lut(path):
+def _clip_opts(path):
+    """-> (bảng trừ nền trời, các đoạn dùng được) của file này theo project.json"""
     w = os.environ.get('MOON_WORK')
     if w not in _SKY:
         p = os.path.join(w or '', 'project.json')
         C = json.load(open(p, encoding='utf-8')).get('clips', []) if w and os.path.exists(p) else []
-        _SKY[w] = {c['path']: sky_lut(c['sky_black'], c['sky'], c.get('sky_hi', 0), c.get('log', False)) for c in C if c.get('sky')}
-    return _SKY[w].get(path)
+        _SKY[w] = {c['path']: (Sky(c['sky_black'], c['sky'], c.get('sky_hi', 0), c.get('log', False), c.get('sky_t')) if c.get('sky') else None,
+            c.get('spans')) for c in C}
+    return _SKY[w].get(path, (None, None))
 
 
 def _pts(f):
@@ -315,7 +357,7 @@ def _decode(c, s):
 
 def frames(path, t0=0., t1=1e9, key=False, threads=1, lut='auto'):
     """yield (t, Y, U, V) uint8 gốc, không xoay, không đổi sang RGB (đổi RGB 8-bit cắt mất phần sáng trên 235).
-    lut: bảng trừ nền trời, 'auto' = lấy theo project.json.
+    lut: bảng trừ nền trời; 'auto' = theo project.json, và khi đó cũng chỉ trả về khung nằm trong các đoạn dùng được.
     key=True chỉ giải mã keyframe, nhanh hơn hàng chục lần; file có quá ít keyframe thì giải mã hết rồi lấy cách đều."""
     import av
     with av.open(path) as c:
@@ -326,7 +368,7 @@ def frames(path, t0=0., t1=1e9, key=False, threads=1, lut='auto'):
         t_ = (s.start_time or 0) * tb  # MPEG-TS, MPEG-PS bắt đầu từ một giây bất kỳ; điện thoại chỉ lệch dưới 0,1 giây thì để nguyên
         t_ = t_ if abs(t_) > .3 else 0.
         w = _square(s)
-        lut = _clip_lut(path) if isinstance(lut, str) else lut
+        lut, part = _clip_opts(path) if isinstance(lut, str) else (lut, None)
         if key and (gop(path) or 99) <= SPARSE:
             s.codec_context.skip_frame = 'NONKEY'
         it, head = _decode(c, s), []
@@ -344,8 +386,10 @@ def frames(path, t0=0., t1=1e9, key=False, threads=1, lut='auto'):
             t = _pts(f) * tb - t_
             if t < t0 - 1e-6:
                 continue
-            if t >= t1 - 1e-6:
+            if t >= t1 - 1e-6 or part and t > max(b for a, b in part) + 1e-3:
                 break
+            if part and not any(a - 1e-3 <= t <= b + 1e-3 for a, b in part):
+                continue
             if key:
                 # ô thời gian tính từ đầu file, nên đọc từ đâu cũng chọn đúng những keyframe đó
                 if int(t / KEY_GAP + 1e-6) == slot:
@@ -364,7 +408,7 @@ def frames(path, t0=0., t1=1e9, key=False, threads=1, lut='auto'):
                 f = f.reformat(format='yuv420p')
                 o = [_plane(p) for p in f.planes[:3]]
             if lut is not None:
-                o[0] = cv2.LUT(np.ascontiguousarray(o[0]), lut)
+                o[0] = cv2.LUT(np.ascontiguousarray(o[0]), lut(t))
             inter = bool(getattr(f, 'interlaced_frame', False))
             if w == o[0].shape[1] and not inter:
                 yield (t, *o)
@@ -411,11 +455,18 @@ def fit_circle(p, w=None, it=6, tol=1.):
         w = w0 / (1 + (e / tol) ** 2)
     return x[0], x[1], R, e
 
-def find_disc(Y, black=16):
+def find_disc(Y, black=16, sky=False):
     """Khớp đường tròn vào rìa sáng (RANSAC, nên terminator và chỗ tối góc không kéo lệch). -> dict(cx,cy,R,arc,full,edge) hoặc None.
-    edge: phần của cung rìa mà ngay bên ngoài tối hẳn so với bên trong; cảnh không phải Mặt Trăng thì thấp"""
+    edge: phần của cung rìa mà ngay bên ngoài tối hẳn so với bên trong; cảnh không phải Mặt Trăng thì thấp
+    sky: clip có nền trời sáng, có thể còn sót lại một ít sau khi trừ: tính mọi thứ từ mức của nhóm tối trong khung"""
     k = max(1, Y.shape[1] // 960)
     s = blur(cv2.resize(Y, None, fx=1 / k, fy=1 / k, interpolation=cv2.INTER_AREA).astype(np.float32) - black, 1.2)
+    if sky:
+        t = cv2.threshold(np.clip(s, 0, 255).astype(np.uint8), 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU)[0]
+        v = s[(s > 3) & (s <= t)]
+        # nhóm tối phải đều: đĩa choán gần hết khung thì nhóm ấy là trời lẫn với các biển, trừ đi là mất rìa
+        if v.size > .1 * s.size and np.ptp(np.percentile(v, (25, 75))) < .1 * np.percentile(s, 99.5):
+            s = s - float(np.median(v))
     hi = np.percentile(s, 99.5)
     h, w = s.shape
     if hi < 25:
@@ -535,7 +586,7 @@ class Level:
         s.k = g.S // s.sz
         s.low = g.lowpass(R)
         # clip quay quá tối thì hạ ngưỡng theo, nếu không nửa đĩa gần terminator không được căn
-        s.ok = (s.low > np.clip(.2 * np.percentile(s.low, 97), 8, 18)).astype(np.float32)
+        s.ok = s.day(s.low)
         s.n = R / np.maximum(s.low, 8) * s.ok
         s.a = G(s.n, q1) - G(s.n, q2)
         # đạo hàm 5 điểm: Sobel đánh giá thấp chi tiết nhỏ
@@ -543,9 +594,15 @@ class Level:
         s.gy = cv2.sepFilter2D(s.a, cv2.CV_32F, D1, D5)
         s.xx, s.yy, s.xy, s.aa = g.local(s.gx ** 2), g.local(s.gy ** 2), g.local(s.gx * s.gy), g.local(s.a ** 2)
 
-    def prep(s, F):
+    @staticmethod
+    def day(low):
+        return (low > np.clip(.2 * np.percentile(low, 97), 8, 18)).astype(np.float32)
+
+    def prep(s, F, own=False):
+        """own: che phần tối theo chính khung này chứ không theo ảnh mốc. Tìm khung đang lệch xa thì phải vậy: mép của mặt nạ chung lúc nào cũng
+        khớp với chính nó, kéo kết quả về chỗ không dời"""
         low = s.g.lowpass(F)
-        n = F / np.maximum(low, 8) * s.ok
+        n = F / np.maximum(low, 8) * (s.day(low) if own else s.ok)
         return n, cv2.subtract(G(n, s.q[0]), G(n, s.q[1])), low
 
     def lk(s, F):
@@ -585,9 +642,16 @@ class Ref:
 
     def jump(s, F4):
         """cú giật của cả đĩa (px), đo ở 1/4 độ phân giải nên bắt được tới vài chục px; 0 nếu không có đỉnh tương quan rõ"""
-        a = s.L4.prep(F4)[1]
+        a = s.L4.prep(F4, own=True)[1]
         (dx, dy), p = cv2.phaseCorrelate(s.L4.a * s.win4, a * s.win4)
-        return np.array([dx, dy]) * 4 if p > .08 else np.zeros(2)
+        return np.array([dx, dy]) * 4 if p > .15 else np.zeros(2)
+
+    def agree(s, F):
+        """cả đĩa giống ảnh mốc tới đâu, ở 1/2 hoặc 1/4 độ phân giải: căn đúng thường từ 0,6; trượt vài px là xuống 0,2-0,3. Đĩa chỉ còn một mẩu
+        trong khung thì đỉnh tương quan của jump có khi là giả, nên luôn so chỗ cũ với chỗ mới bằng hàm này rồi mới dời"""
+        L = s.L4 if F.shape == s.L4.a.shape else s.L2
+        a = L.prep(F)[1]
+        return float((a * L.a).sum() / max(np.sqrt((a * a).sum() * (L.a ** 2).sum()), 1e-9))
 
     def fine(s, F):
         """-> dịch chuyển cục bộ, phương sai của nó, q = (độ nét so với mốc, nhiễu, độ sáng) tại nút"""
@@ -692,6 +756,10 @@ class Scene:
 
     def pose(s, clip, t):
         p = s.poses[clip]
+        if s.clip.get(clip, {}).get('spans'):  # chỉ nội suy trong cùng một đoạn dùng được
+            e = run_end(s.clip[clip], t)
+            k = np.array([run_end(s.clip[clip], v) == e for v in p[:, 0]])
+            p = p[k] if k.any() else p
         T = p[:, 0]
         if len(T) == 1:
             return p[0, 1:]
@@ -801,22 +869,49 @@ class Scene:
             o, w = o + q * s.canon(Y, nm), w + q
         return (o / w * (w > .01)).astype(np.float32)
 
+    def tame(s, nm, base, w):
+        """Đa thức bậc 3 chỉ đúng quanh chỗ có hoa văn để căn. Ra xa chỗ ấy (phía đêm, phần đĩa ngoài khung) nó văng đi, có khi hàng trăm px; ở đó
+        lấy tư thế đo bằng SIFT (base) cộng phần lệch bậc nhất đo được ở chỗ có hoa văn"""
+        k = w > .5
+        e, P = nm - base, s.grid.POLY[:, [0, 1, 4]]  # 1, y, x
+        v = k.ravel().astype(float)
+        for _ in range(3):
+            c = np.linalg.solve((P * v[:, None]).T @ P + 1e-6 * np.eye(3), (P * v[:, None]).T @ e.reshape(-1, 2))
+            r = np.hypot(*(e.reshape(-1, 2) - P @ c).T)
+            v = k.ravel() / (1 + (r / (2.5 * max(np.median(r[k.ravel()]), .05))) ** 2)
+        far = cv2.distanceTransform((~k).astype(np.uint8), cv2.DIST_L2, 3)[..., None]
+        flat = base + (P @ c).reshape(e.shape)
+        if k.sum() < 30:  # mười hệ số mà chỉ có hai ba chục điểm thì phần cong là bịa
+            return flat
+        return np.where(far < 2.1, nm, flat + np.clip((5 - far) / 3, 0, 1) * (nm - flat))
+
     def align(s, Y, clip, t, ref, nm=None, iters=1):
         """-> nm (phần trơn), d (phần dư cục bộ), q. nm=None: xuất phát từ tư thế đo bằng SIFT"""
         g = s.grid
         Y2 = cv2.LUT(cv2.resize(Y, (s.fw // 2, s.fh // 2), interpolation=cv2.INTER_AREA), s.CANON)
         half = lambda m: cv2.remap(Y2, (g.dense(m, g.S // 2) + .5) * .5 - .5, None, cv2.INTER_LINEAR, borderMode=CONST,
             borderValue=0)
+        base = s.nodes_map(clip, t)
         if nm is None:
-            nm = s.nodes_map(clip, t)
+            nm = base
             iters = max(iters, 3)
+            # tay chạm vào máy, gió giật: tư thế nội suy giữa hai mốc SIFT có khi lệch tới gần trăm px
+            Y4 = cv2.LUT(cv2.resize(Y, (s.fw // 4, s.fh // 4), interpolation=cv2.INTER_AREA), s.CANON)
+            v = ref.jump(cv2.remap(Y4, (g.dense(nm, g.S // 4) + .5) * .25 - .5, None, cv2.INTER_LINEAR, borderMode=CONST, borderValue=0))
+            if np.hypot(*v) > 2:
+                nm = max(nm, compose(nm, np.broadcast_to(v, nm.shape)), key=lambda x: ref.agree(half(x)))
             for _ in range(3):
                 dx, dy = ref.coarse(half(nm))
                 if abs(dx) + abs(dy) < .3:
                     break
                 nm = compose(nm, np.broadcast_to(np.array([dx, dy]), nm.shape))
         for _ in range(iters):
-            nm = compose(nm, g.polyfit(ref.L2.lk(half(nm))[0], ref.w))
+            w = ref.w * s.inside(nm, 12)  # phần đĩa nằm ngoài khung không có gì để căn
+            d, k = ref.L2.lk(half(nm))[0], w > .5
+            if k.sum() < 20:  # chỉ còn một mẩu đĩa trong khung: không đủ điểm để khớp gì hơn, chỉ dời
+                nm = compose(nm, np.broadcast_to(np.median(d[k], 0), nm.shape)) if k.sum() > 3 else nm
+            else:
+                nm = s.tame(compose(nm, g.polyfit(d, w)), base, w)
         d, var, q = ref.fine(s.canon(Y, nm))
         return nm, wiener(d, var), q
 
@@ -934,6 +1029,11 @@ def tiles_at(a, r, c):
     v = np.stack([np.stack([p[r + i, c + j] for j in range(3)], -1) for i in range(3)], 1)
     return TAPS @ v @ TAPS.T
 
+def _fade(n, a, b):
+    """hệ số 0..1 cho n pixel liên tiếp: tắt dần trong 20 px ở đầu nào bị mép khung hình cắt (a: đầu, b: cuối)"""
+    x = np.arange(n) + .5
+    return np.clip(np.minimum(x if a else 20., n - x if b else 20.) / 20, 0, 1).astype(np.float32) * np.ones(n, np.float32)
+
 def drizzle(acc, L, nm, b, gain, WB, S):
     """Mỗi pixel gốc rơi vào ô gần nhất của lưới 2x, không nội suy nên không nhòe. Chỉ tính những ô có trọng số.
     L: vùng ảnh tuyến tính; nm: nút (ô b=(y0,y1,x0,x1)) -> tọa độ trong L; WB {nhóm: trọng số tại nút}; acc[nhóm]: complex64 = giá trị*w + i*w"""
@@ -951,16 +1051,21 @@ def drizzle(acc, L, nm, b, gain, WB, S):
     nx, ny = (min(mx[0], w0 - 2) - X0) // H, (min(mx[1], h0 - 2) - Y0) // H
     if nx < 2 or ny < 2:
         return
+    # Mép khung cắt ngang mặt đĩa: trọng số ở nút cách nhau 32 px nên không kịp về 0 trước mép, số khung cộng vào đổi đột ngột và để lại một vạch thẳng
+    fx = _fade(nx * H, mn[0] < 2, mx[0] > w0 - 2).reshape(nx, 1, H)
+    fy = _fade(ny * H, mn[1] < 2, mx[1] > h0 - 2).reshape(ny, H, 1)
     qx, qy = np.meshgrid(X0 + (H - 1) / 2 + H * np.arange(nx), Y0 + (H - 1) / 2 + H * np.arange(ny))
     q = np.stack([qx, qy], -1).astype(float)
     cy, cx = NY // 2, NX // 2
-    J = np.stack([(nm[cy, -1] - nm[cy, 0]) / ((NX - 1) * H), (nm[-1, cx] - nm[0, cx]) / ((NY - 1) * H)], -1)
+    # tỷ lệ và góc xoay chung: trung vị của các nút có trọng số. Đo từ mép này tới mép kia thì chỉ cần một nút ở mép bị văng là hỏng cả khung
+    gy, gx = np.gradient(nm, H, axis=(0, 1))
+    J = np.stack([np.median(gx[ys, xs], 0), np.median(gy[ys, xs], 0)], -1)
     Ji = np.linalg.inv(J)
     lo = np.array([b[2], b[0]]) * H + (H - 1) / 2
     hi = lo + np.array([NX - 1, NY - 1]) * H
     # P: bản đồ ngược, pixel gốc -> canvas (lặp điểm bất động)
     P = (q - nm[cy, cx]) @ Ji.T + np.array([b[2] + cx, b[0] + cy]) * H + (H - 1) / 2
-    for _ in range(4):
+    for _ in range(6):
         c = np.clip(P, lo, hi)
         P = P + (q - (bil(nm, c, b, (NY, NX)) + (P - c) @ J.T)) @ Ji.T
     out = ((P < lo - H / 2) | (P > hi + H / 2)).any(-1)
@@ -981,7 +1086,7 @@ def drizzle(acc, L, nm, b, gain, WB, S):
         n = np.nonzero(act[k][r, c])[0]
         if len(n) == 0:
             continue
-        w = np.maximum(tiles_at(gw[..., k + 1], r[n], c[n]), 0)
+        w = np.maximum(tiles_at(gw[..., k + 1], r[n], c[n]), 0) * fy[r[n]] * fx[c[n]]
         z = np.empty(w.shape, np.complex64)
         z.real = V[n] * w
         z.imag = w
@@ -1046,7 +1151,7 @@ class Limb:
         I = np.median(P[:, (RR > -26) & (RR < -10)], 1)
         k = np.nonzero((RR > -14) & (RR < 14))[0]
         Q = P[:, k] / np.maximum(I[:, None], 1e-3)
-        e = np.zeros(s.NT)
+        e, wide = np.zeros((2, s.NT))
         ok = (I > .1 * np.percentile(I[s.AW > .9], 50)) & (s.AW > 0)
         for i in np.nonzero(ok)[0]:
             j = np.nonzero(Q[i] > .5)[0]
@@ -1055,8 +1160,13 @@ class Limb:
                 continue
             j = j[-1]
             e[i] = RR[k[j]] + .25 * (Q[i, j] - .5) / max(Q[i, j] - Q[i, j + 1], 1e-6)
-        ii = np.nonzero(ok)[0]
-        e = np.interp(np.arange(s.NT), ii, e[ii], period=s.NT)
+            wide[i] = .25 * ((Q[i, j:] > .25).argmin() or 99) + .25 * ((Q[i, j::-1] < .75).argmin() or 99)
+        # Rìa thật chuyển từ sáng sang tối trong vài px. Ở mép bóng Trái Đất hay mép phần được quay thì số đo rơi vào quầng sáng thoai thoải,
+        # có khi lệch hơn chục px: bỏ. Đừng bỏ theo độ lệch không thôi, Trăng thấp bị ép dẹt lệch thật tới 8 px
+        sharp = wide < 2.5 * np.median(wide[ok]) + 2
+        c = s.circle(e, ok & sharp)
+        ok &= sharp | (abs(e - c) < 3)
+        e = s.extend(e, ok, s.circle(e, ok))
         m = cv2.medianBlur(e.astype(np.float32)[:, None], 5)[:, 0]
         w = s.wrap(m, 60)
         m = np.where(abs(m - w) > 6, w, m)
@@ -1097,12 +1207,41 @@ class Limb:
         far = np.clip((520 - D) / 100, 0, 1)
         return f(np.where(q > 0, (W * M + (1 - W) * L) * (far * W + (1 - W)), X))
 
+    def circle(s, e, ok=True):
+        """Đường tròn khớp vào biên thật của nửa sáng: đĩa có khi nằm lệch vài px so với tâm ảnh, hoặc to nhỏ hơn R0 một chút.
+        ok: những góc đo được biên. -> độ lệch của nó so với R0 ở từng góc"""
+        P = np.stack([np.ones(s.NT), np.cos(s.TH), np.sin(s.TH)], 1)
+        a = s.AW * ok
+        w, lit = a.copy(), a > .5
+        if lit.sum() < 100:
+            return np.zeros(s.NT)
+        for _ in range(6):  # bền vững: núi ở rìa, hoặc cung không ai quay tới, không được kéo lệch
+            c = np.linalg.solve((P * w[:, None]).T @ P + 12 * np.eye(3), (P * w[:, None]).T @ e)
+            r = abs(e - P @ c)
+            w = a / (1 + (r / (2.5 * max(np.median(r[lit]), .3))) ** 2)
+        return np.clip(P @ c, -14, 14)
+
+    def extend(s, e, ok, c):
+        """Điền những góc không đo được rìa (phía đêm, trong bóng Trái Đất, cung không ai quay tới): theo đường tròn c, cộng phần lệch ở đầu gần
+        nhất của cung đo được rồi tắt dần trong khoảng 25 độ, nên không để lại bậc ở chỗ nối"""
+        ends = np.nonzero(ok & ~(np.roll(ok, 1) & np.roll(ok, -1)))[0]
+        if not len(ends):
+            return e if ok.all() else c
+        r = s.wrap(ok * (e - c), 40) / (s.wrap(ok.astype(float), 40) + 1e-6)
+        d = abs((np.arange(s.NT)[:, None] - ends + s.NT // 2) % s.NT - s.NT // 2)
+        j = d.argmin(1)
+        return np.where(ok, e, c + r[ends[j]] * np.exp(-(d[np.arange(s.NT), j] * s.DT / 25) ** 2))
+
     def mask(s, raw, e, sig=.9):
-        """bậc mềm tại biên thật, nối ra hai cực để không để lại thềm xám ngoài rìa"""
+        """bậc mềm tại biên thật, nối ra hai cực để không để lại thềm xám ngoài rìa. Mọi khoảng cách tính từ biên đo được:
+        tính từ R0 thì đĩa chỉ lệch tâm 1-2 px video là một phía của rìa bị xén và nhòe đi"""
         from math import erf
-        P = s.polar(np.ascontiguousarray(raw).astype(np.float32))
+        lit = (s.delta <= 86) | (s.near > .99)
+        c0 = s.wrap(s.extend(e, lit, s.circle(e, lit)), 3.)
+        e = e - c0
+        P = s.polar(np.ascontiguousarray(raw).astype(np.float32), c0)
         RR = s.RR
-        k = np.nonzero((RR > -16) & (RR < 6))[0]
+        k = np.nonzero((RR > -16) & (RR < 12))[0]
         e2 = np.where((s.delta <= 88) | (s.near > .99), e, np.nan)
         lim = .1 * np.percentile(np.median(P[s.delta < 60][:, (RR > -26) & (RR < -10)], 1), 50)
         for i in np.nonzero((s.delta > 88) & (s.delta <= 115) & (s.near <= .99))[0]:
@@ -1115,13 +1254,16 @@ class Limb:
                 e2[i] = RR[k[j]] + .25 * (q[j] - .4 * pk) / max(q[j] - q[j + 1], 1e-6)
         ok = np.isfinite(e2)
         e2 = np.interp(np.arange(s.NT), np.nonzero(ok)[0], e2[ok], period=s.NT)
-        f = s.wrap(cv2.medianBlur(np.clip(e2, -8, 3).astype(np.float32)[:, None], 5)[:, 0], 5.)
+        f = cv2.medianBlur(np.clip(e2, -8, 8).astype(np.float32)[:, None], 5)
+        # Hai mũi trăng toàn núi và khe tối. Đường bao phải bắc thẳng qua khe hẹp dưới 3 độ: đi theo từng khe thì gọt luôn sườn núi sáng hai bên
+        f = cv2.morphologyEx(np.concatenate([f[-99:], f, f[:99]]), cv2.MORPH_CLOSE, np.ones((61, 1), np.uint8))[99:-99]
+        f = s.wrap(f[:, 0], 5.)
         r = np.clip((s.delta - 86) / 4, 0, 1) * (1 - s.near)
-        D = s.dist(r * f + (1 - r) * e)
+        D = s.dist(c0 + r * f + (1 - r) * e)
         z = np.linspace(-6, 6, 2401)
         t = np.array([.5 * (1 - erf(v / np.sqrt(2))) for v in z])
         W = s.tab(np.maximum(np.clip((114 - s.delta) / 4, 0, 1), s.near))
-        return ((W * np.interp(D / sig, z, t) + 1 - W) * np.interp((s.r - s.R0 - 3.) / 2., z, t)).astype(np.float32)
+        return (W * np.interp(D / sig, z, t) + (1 - W) * np.interp((s.dist(c0) - 3.) / 2., z, t)).astype(np.float32)
 
 
 if __name__ == '__main__':  # python moonlib.py: kiểm tra máy và bản cài
