@@ -38,13 +38,20 @@ Lall = g(tot.real) / np.maximum(g(tot.imag), 1e-3)
 def patch(L):
     """Đĩa lớn hơn khung hình mà các clip chưa phủ hết: mép chỗ có dữ liệu là một bậc nhảy răng cưa, bộ lọc nào chạy qua cũng sinh viền. Lấp chỗ trống
     bằng nền mờ nối liền với xung quanh, và trả về mặt nạ tắt dần để render.py cho ảnh tối đi trước khi tới mép. -> (L đã lấp, mặt nạ hoặc None)"""
-    # đếm các cửa sổ có mặt trong stack, theo vị trí khung hình chứ không theo trọng số: phía đêm cũng có trọng số gần bằng 0
+    # đếm các cửa sổ có mặt trong stack trên lưới mịn 192x192 (nội suy tọa độ khung trước khi kiểm tra mép) để tránh răng cưa bậc thang 64px và tránh bỏ sót dải rìa hẹp
     K, z, log = np.load(W.path('keys.npz')), np.load(W.path('rank.npz')), np.load(W.path(a.inp + '_log.npy'))
     j = np.unique(log[log[:, 4] == 1, 0]).astype(int)
-    c = sum(sc.inside(K[i + '|nm'][z['idx'][j[z['clip'][j] == i]]], 40 * sc.rn / 1000).sum(0) for i in sc.ids if i + '|nm' in K).astype(np.float32)
+    G, mrg = 192, 8.
+    c = np.zeros((G, G), np.float32)
+    for i in sc.ids:
+        if i + '|nm' not in K:
+            continue
+        for nm in K[i + '|nm'][z['idx'][j[z['clip'][j] == i]]]:
+            d = sc.grid.dense(nm, G)
+            c += ((d[..., 0] >= mrg) & (d[..., 0] <= sc.fw - 1 - mrg) & (d[..., 1] >= mrg) & (d[..., 1] <= sc.fh - 1 - mrg))
     # có từ 8 cửa sổ trở lên là đủ dùng, dù chỗ khác được quay lâu hơn gấp trăm lần
     full = min(c.max(), 80)
-    bare = (sc.grid.dense(ml.blur(np.minimum(c / full, 1), 1.), 2 * sc.S) < .1) & (lb.r < lb.R0 + 6)
+    bare = (cv2.resize(np.minimum(c / max(full, 1), 1), (2 * sc.S, 2 * sc.S), interpolation=cv2.INTER_LINEAR) < .1) & (lb.r < lb.R0 + 6)
     day = disk & (sc.sun_alt() > 2)
     if (bare & day).sum() < .002 * day.sum():
         return L, None

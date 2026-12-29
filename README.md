@@ -78,11 +78,19 @@ Khi lên bản mới, thay cả thư mục, đừng trộn file của hai bản.
 | ⤷ kính và bầu trời | tối góc nhẹ tới rất mạnh, méo, lệch màu ở mép, bóng ma, ảnh lật gương hay ngược; có và không có mô-tơ bám; đĩa to hơn khung; mây, trời ban ngày, trăng thấp, khí quyển rất xấu, lệch nét |
 | ⤷ pha và giờ quay | lưỡi liềm, bán nguyệt, trăng tròn, nguyệt thực một phần; đồng hồ của máy sai hoặc file không ghi giờ |
 | Kết quả giả lập | cả 77 kịch bản chạy tới cuối. Độ giống ảnh gốc trung vị 0,997 (1 là trùng khít), sáng tối lệch trung vị 2%. Kém nhất là đĩa chỉ rộng 260 px (0,983) và khí quyển rất xấu (0,986). Clip giả lập chưa tới 20 giây nên ảnh còn nhiễu hơn ảnh từ clip thật |
-| Chưa thử trên clip thật | file gốc chép thẳng từ DSLR, mirrorless; clip HDR và Log; camera thiên văn màu; kính có bám sao; macOS và Linux |
+| Chạy trọn trên bộ 16 clip dữ liệu mở đa nguồn (bản 1.5) | SER màu 16-bit (ZWO ASI662MC có pedestal phần cứng 1000 ADU, từ chối đúng ASI715MC cận cảnh); DSLR/mirrorless gốc (Olympus PEN-F MOV, Panasonic FZ1000 mosaic); HDR 10-bit HLG 1440p60 (trọn đĩa và đĩa tràn khung 186%); kính bám sao Alt-Az xoay trường 98° (Seestar S50); lưỡi liềm mỏng 10%; trăng tròn bẹt khí quyển có quầng; nguyệt thực sâu 55% |
+| Chưa thử trên clip thật | video Log thật từ máy ảnh (S-Log3/C-Log3/V-Log); macOS và Linux |
 
 Với điện thoại gí vào thị kính, kính không bám sao, chi tiết nhỏ nhất còn thật là khoảng 4,5 km trên Mặt Trăng (đo bằng cách so hai nửa dữ liệu độc lập, cả hai đêm đều vậy).
 
 Nếu bạn thử với máy hoặc kính khác, hãy gửi lại phần chữ `probe.py` và `calibrate.py` in ra kèm hai tờ ảnh kiểm tra. Đó là thứ giúp ích nhất để bộ công cụ chạy tốt trên nhiều máy hơn.
+
+## Có gì mới ở bản 1.5
+
+- **Camera thiên văn màu 16-bit (SER):** tự đo và trừ độ lệch nền đen phần cứng (pedestal) ngay trong miền tuyến tính để giữ đúng tỷ lệ màu và chạy `chroma.py` thay vì báo giả nền trời sáng.
+- **Đĩa tràn khung hình & lưỡi liềm mỏng:** sửa lỗi sập ở `calibrate.py`/`render.py` khi đĩa lớn gấp gần 2 lần khung hoặc phần sáng chỉ còn 10%; lưới mặt nạ phủ mịn `192×192` loại bỏ bậc thang và chỏm sọc sát mép khung.
+- **Trăng bẹt khí quyển, có quầng, HDR HLG & kính bám sao:** mở rộng cửa sổ tìm biên `Limb._span()` theo độ bẹt khí quyển (hết viền kép rìa), chống gập góc `distort()`, giữ đúng `--utc` người dùng, tự bỏ qua `fit_lens` khi đĩa đứng yên, và tắt khuếch đại nhiễu màu trên vùng tối nguyệt thực.
+- **Tự kiểm tra 360° trong `check.py`:** quét cung 15° nặng nhất ngoài rìa thật, tự cắt ô `Rìa xấu nhất` khi phát hiện viền kép/chỏm sọc cục bộ, và thêm ô `Toàn đĩa 360°, kéo sáng nền/rìa` không cắt trần vào `_check100.png`.
 
 ## Có gì mới ở bản 1.4
 
@@ -120,6 +128,8 @@ Giấy phép [MIT](LICENSE): dùng, sửa, chia sẻ, kể cả thương mại �
 **Filming, in short:** 4K SDR video (30 or 60 fps), no digital zoom, disc filling 60-85% of the frame height, no clipped highlights, refocus before every clip, 8-10 minutes in total (2 minutes is the minimum). For a mineral Moon, shoot five or more clips of 1-3 minutes and let the Moon drift across the frame while recording.
 
 **Needs:** Python 3.9+ with `av opencv-python numpy pillow`, 8 GB RAM, 15 GB free disk, and an agent that can run commands on your computer and look at images. Tested on Windows 11 with the author's own footage (Galaxy Note 20, one mono SER file), one public clip each from a Canon 550D, a Canon 7D at 2500 mm, an iPhone 5s and a Sony Handycam, plus 77 simulated setups with known truth (phones, cameras, astronomy cameras, common and odd formats, bad skies). Untouched files straight from DSLR/mirrorless cameras, real HDR or Log footage, colour astronomy cameras, tracking mounts, macOS and Linux are untested: reports are welcome.
+
+**New in 1.5:** hardware pedestal subtraction for 16-bit colour SER cameras, crash fixes for oversized-disc mosaics and thin 10% crescents, fine-grid frame-border coverage masking, adaptive limb-flattening tracking and anti-foldback distortion for HLG/low-altitude Moon, safer lunar-eclipse colour handling, and 360° worst-arc limb inspection in `check.py`.
 
 **New in 1.4:** a bump that shifts the Moon mid-clip no longer ruins the picture, the bright limb is no longer trimmed or softened on one side, partly usable clips and discs larger than the frame are handled, and the final check reports a distorted disc. If you used 1.3, update and rerun sessions where the phone was touched.
 

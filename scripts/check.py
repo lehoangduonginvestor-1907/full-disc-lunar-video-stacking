@@ -83,12 +83,16 @@ def spots(R):
         j, i = np.unravel_index(np.argmax(b), b.shape)
         O.append(('bright', 'Vùng sáng nhất', i * q, j * q))
     L = dn(blur(y, 6))
-    f = np.where(inn & (h > 18) & (L > 40), cv2.dilate(ct, np.ones((9, 9))), 9e9)
+    deep = D < -max(120 * ks, min(240., .45 * R2))
+    f = np.where(deep & (h > 18) & (L > 40), cv2.dilate(ct, np.ones((9, 9))), 9e9)
+    if f.min() >= 9e8:
+        f = np.where(inn & (h > 18) & (L > 40), cv2.dilate(ct, np.ones((9, 9))), 9e9)
     j, i = np.unravel_index(np.argmin(f), f.shape)
     if f[j, i] < 9e8:
         O.append(('flat', 'Vùng phẳng, tăng tương phản', i * q, j * q))
-    # hai mũi, nơi rìa sáng tắt dần vào phía đêm: mặt nạ ở đây rộng hơn biên đĩa nên mọi vết cắt cứng đều lộ ra
-    for k, da in ((1, 104), (2, -104)):
+    # hai mũi, nơi rìa sáng tắt dần vào phía đêm: góc mũi dịch về sát ±90 độ khi gần bán nguyệt / lưỡi liềm
+    da_c = float(90 + np.clip(14 * np.cos(np.radians(R.sc.J['phase'])), 2, 14))
+    for k, da in ((1, da_c), (2, -da_c)):
         O.append(('cusp', f'Mũi tối {k}, kéo sáng', c + (R2 - 12 * ks) * np.cos(u + np.radians(da)), c + (R2 - 12 * ks) * np.sin(u + np.radians(da))))
     return O
 
@@ -117,12 +121,54 @@ def crops(img, S, w):
     return out
 
 
+def overview(img):
+    """toàn đĩa 360 độ kéo sáng vùng tối không cắt trần: giữ rõ cả quầng mờ 10/255 lẫn khe tối của viền kép 70-120/255"""
+    p = np.clip(img.astype(np.float32) - .006, 0, 1) ** .42
+    return ('Toàn đĩa 360°, kéo sáng nền/rìa', (np.clip(p, 0, 1) * 255 + .5).astype(np.uint8))
+
+
+def worst_limb_arc(Y, raw, lb, seen, ms):
+    """So ảnh cuối Y với rìa sáng thật của ảnh stack thô raw quanh đủ 360 độ: bắt viền kép mờ hoặc chỏm sọc cục bộ mà trung bình cả vòng bỏ sót.
+    -> (độ sáng trung vị cung 15° nặng nhất ở dải 4..15 px ngoài rìa thật raw, thang 255; bề rộng lấn ngoài rìa thật, px; góc giữa cung nặng nhất, độ)"""
+    span = max(45, int(.045 * lb.R0))
+    th = np.linspace(0, 2 * np.pi, 360, endpoint=False)
+    dr = np.arange(-span - 25, span + 15, 1.0)
+    mx = (lb.C + (lb.R0 + dr[None, :]) * np.cos(th[:, None])).astype(np.float32)
+    my = (lb.C + (lb.R0 + dr[None, :]) * np.sin(th[:, None])).astype(np.float32)
+    PY = cv2.remap((Y * 255.).astype(np.float32), mx, my, cv2.INTER_LINEAR) - ms
+    PR = cv2.remap(ml.to_c(raw).astype(np.float32), mx, my, cv2.INTER_LINEAR)
+    S = cv2.remap(seen.astype(np.float32), mx, my, cv2.INTER_LINEAR)
+    lit = lb.AW[::max(1, lb.NT // 360)][:360] > .9
+    vis = S[:, (dr > -25) & (dr < 15)].min(1) > .98
+    arc_out, arc_ext = np.full(360, np.nan), np.full(360, np.nan)
+    for k in np.nonzero(lit & vis)[0]:
+        pr, py = PR[k], PY[k]
+        ref_r = float(np.percentile(pr[dr < -span], 80))
+        ref_y = float(np.percentile(py[dr < -span], 80))
+        if ref_r < 25 or ref_y < 25:
+            continue
+        ir = np.nonzero(pr > .45 * ref_r)[0]
+        iy = np.nonzero(py > max(6., .08 * ref_y))[0]
+        if len(ir) and len(iy):
+            j = ir[-1]
+            arc_ext[k] = dr[iy[-1]] - dr[j]
+            sl = py[min(j + 4, len(py)):min(j + 16, len(py))]
+            if len(sl) >= 5:
+                arc_out[k] = float(sl.mean())
+    po, pe = np.r_[arc_out, arc_out[:14]], np.r_[arc_ext, arc_ext[:14]]
+    wo = [(float(np.nanmedian(po[i:i + 15])), (i + 7) % 360) for i in range(360) if np.isfinite(po[i:i + 15]).sum() >= 10]
+    we = [float(np.nanmedian(pe[i:i + 15])) for i in range(360) if np.isfinite(pe[i:i + 15]).sum() >= 10]
+    best_o, best_a = max(wo, key=lambda x: x[0]) if wo else (0., 0)
+    return (best_o, max(we) if we else 0., best_a)
+
+
 ASK = dict(term='bóng miệng hố có viền đen kép, lõi xám ở giữa bóng, hay vệt lặp song song với cạnh không?',
     limb='có đường sáng/tối chạy song song với rìa, răng cưa, hay thềm xám ngoài rìa không? chi tiết có mềm hẳn hoặc kéo thành sọc so với các ô khác không?',
     bright='đỉnh sáng còn chi tiết hay bẹt thành mảng trắng? có quầng cam/xanh sát cạnh không?',
     flat='nền có vệt giun, đốm hạt, ô vuông hay mảng màu loang không?',
     cusp='sát rìa có đường răng cưa, đường kẻ song song với rìa hay thềm xám không?',
-    ring='quanh chấm sáng có vòng đồng tâm mờ không, rõ tới mức nào? (chỉ có trong tờ 250%, phóng 500%)')
+    ring='quanh chấm sáng có vòng đồng tâm mờ không, rõ tới mức nào? (chỉ có trong tờ 250%, phóng 500%)',
+    full='rà đủ 4 góc phần tư (12h, 3h, 6h, 9h): có viền kép mờ, chỏm sọc, quầng xám dính rìa, gập góc, hay vết cắt thẳng không? Nếu có vết cắt thẳng/khuyết đen, đối chiếu probe.png xem là do nguồn bị cắt khung hay lỗi xử lý.')
 
 
 def tiff_info(p):
@@ -248,20 +294,23 @@ def rim(R, n=192):
     return float(np.median(g[1]) / np.median(g[0])) if min(map(len, g)) > 3 else None, len(g[1]) / seen[1] if seen[1] else 1.
 
 
-def shape(Y, lb, seen=None):
+def shape(Y, lb, seen=None, thr=.45):
     """Rìa sáng trong ảnh có nằm đúng trên vòng tròn mà mọi phép tính (góc nắng, nền trời, hồ sơ rìa) dựa vào không.
-    Các khung có thể khớp nhau hết mà vẫn cùng khớp vào một ảnh mốc bị kéo méo. -> % bán kính mà 90% số góc không vượt quá, hoặc None"""
-    a, q = np.arange(0, lb.NT, 20), np.linspace(.8, 1.14, int(.34 * lb.R0) + 1)
+    Các khung có thể khớp nhau hết mà vẫn cùng khớp vào một ảnh mốc bị kéo méo. -> (% bán kính mà 90% số góc không vượt quá, tỷ lệ cung sáng hợp lệ)"""
+    a, q = np.arange(0, lb.NT, 20), np.linspace(.6, 1.14, int(.54 * lb.R0) + 1)
     a = a[lb.AW[a] > .9]
+    if len(a) < 20:
+        return None, 1.
     m = [(lb.C + q * lb.R0 * f(lb.TH[a])[:, None]).astype(np.float32) for f in (np.cos, np.sin)]
     P = cv2.remap(Y.astype(np.float32), *m, cv2.INTER_LINEAR)
     top = np.percentile(P[:, q < 1], 90, axis=1)
-    ok = top > .25 * np.median(top)
-    if seen is not None:
-        ok &= cv2.remap(seen.astype(np.float32), *m, cv2.INTER_LINEAR)[:, (q > .9) & (q < 1.1)].min(1) > .98
+    disc_ref = float(np.percentile(Y[lb.r < .85 * lb.R0], 90)) if (lb.r < .85 * lb.R0).any() else float(np.median(top))
+    vis = cv2.remap(seen.astype(np.float32), *m, cv2.INTER_LINEAR)[:, (q > .9) & (q < 1.1)].min(1) > .98 if seen is not None else np.ones(len(a), bool)
+    ok = (top > .25 * max(disc_ref, float(np.median(top[vis])) if vis.any() else 0., 1e-6)) & vis
+    frac = float(ok.sum() / max(int(vis.sum()), 1))
     if ok.sum() < 20:
-        return None
-    return 100 * float(np.percentile([abs(q[np.nonzero(p > .45 * t)[0][-1]] - 1) for p, t in zip(P[ok], top[ok])], 90))
+        return None, frac
+    return 100 * float(np.percentile([abs(q[np.nonzero(p > thr * t)[0][-1]] - 1) for p, t in zip(P[ok], top[ok])], 90)), frac
 
 
 def report(R, img, stem, style, opts={}):
@@ -299,12 +348,24 @@ def report(R, img, stem, style, opts={}):
         ', '.join('%s %.3f' % v for v in pk.items()) or 'không có miệng hố mốc nào khớp'))
     day = (h > 2) & (D < -15 * ks)
     v = 100 * float((Y[day] * 255 <= 4).mean())
-    gate('bóng bị bệt đen', v, .6, 1.5, '%.2f%% vùng có nắng rơi xuống <= 4/255' % v)
+    if R.sc.J.get('eclipse'):
+        rows.append(('', 'bóng bị bệt đen', '%.2f%% vùng có nắng rơi xuống <= 4/255 (đêm nguyệt thực: bóng Trái Đất tối là bình thường)' % v))
+    else:
+        gate('bóng bị bệt đen', v, .6, 1.5, '%.2f%% vùng có nắng rơi xuống <= 4/255' % v)
     v = 100 * float((Y[day] > .93).mean())
     gate('vùng sáng bị ép bẹt', v, .3, 1.5, '%.2f%% vùng có nắng trên 0,93' % v)
-    v = shape(Y, lb, None if R.cover is None else seen)
-    if v is not None:
-        gate('hình đĩa', v, 2., 4., 'rìa sáng lệch khỏi vòng tròn %.1f%% bán kính (bản tốt 0,2-1,3; bản căn nhầm vào ảnh mốc bị kéo méo: 8)' % v)
+    sn = None if R.cover is None else seen
+    v1, f1 = shape(Y, lb, sn, .45)
+    v2, f2 = shape(ml.to_c(R.raw) / 255., lb, sn, .62)
+    vs = [x for x in (v1, v2) if x is not None]
+    if vs:
+        v = max(vs)
+        if min(f1, f2) < .5 and v <= 2.:
+            rows.append(('XEM LẠI', 'hình đĩa', 'chỉ %.0f%% cung rìa sáng đủ sáng (sai hướng nắng, đĩa lệch, hoặc nguyệt thực); phần đo được lệch %.1f%% bán kính' % (100 * min(f1, f2), v)))
+        else:
+            gate('hình đĩa', v, 2., 4., 'rìa sáng lệch khỏi vòng tròn %.1f%% bán kính (đo cả trên stack thô chưa đắp mặt nạ; bản tốt 0,2-1,3)' % v)
+    elif min(f1, f2) < .5:
+        rows.append(('XEM LẠI', 'hình đĩa', 'phần lớn cung rìa dự kiến bị tối (chỉ %.0f%% sáng): kiểm tra geometry.png xem có sai hướng nắng hay đĩa lệch không' % (100 * min(f1, f2))))
     th = (np.arange(lb.NT) * lb.DT)
     P = lb.polar((Y * seen).astype(np.float32), R.e)
     if R.cover is not None:
@@ -335,9 +396,13 @@ def report(R, img, stem, style, opts={}):
             ('' if m > .75 else '; %.0f%% rìa chỉ còn nhiễu nên không làm nét được, đó là do nguồn' % (100 - 100 * m)), False)
     elif m < .5:  # rìa có được quay, nhưng chi tiết nhỏ ở đó chìm trong nhiễu
         rows.append(('', 'làm nét ở rìa', 'rìa chỉ còn nhiễu ở cỡ chi tiết nhỏ nên không làm nét được: do nguồn (ống kính mờ ở rìa, rung, hoặc ít frame)'))
-    out = (D > 6) & (D < 14) & (lb.tab(lb.AW) > .9)
-    v = float(Y[out].mean() * 255 - ms.mean())
-    gate('quầng ngoài rìa', v, 1., 3., 'sáng hơn trời %.2f' % v)
+    out = (D > 6) & (D < 14) & (lb.tab(lb.AW) > .9) & seen
+    v = float(Y[out].mean() * 255 - ms.mean()) if out.any() else 0.
+    w_out, w_ext, w_ang = worst_limb_arc(Y, R.raw, lb, seen, float(ms.mean()))
+    # lấy mức nặng hơn giữa trung bình cả vòng (ngưỡng 1 / 3) và cung 15° nặng nhất ngoài rìa thật (ngưỡng 3,5 / 8)
+    s_out = max(0 if v <= 1. else 1 if v <= 3. else 2, 0 if w_out <= 3.5 else 1 if w_out <= 8. else 2)
+    rows.append((('đạt', 'XEM LẠI', 'HỎNG')[s_out], 'quầng ngoài rìa',
+        'sáng hơn trời %.2f; cung 15° nặng nhất ngoài rìa thật %.1f / 255 tại %d° (lấn %.0f px)' % (v, w_out, w_ang, w_ext)))
     I = (D < -60 * ks) & (h > 12)
     ns = R.noise * 1.05
     b1, b2 = float(ns[I].std()), float((blur(ns, 1.5) - blur(ns, 5))[I].std())
@@ -392,11 +457,15 @@ def report(R, img, stem, style, opts={}):
     print('\nBẢNG KIỂM TRA', os.path.basename(stem), opts if any(v != 1 for v in opts.values()) else '')
     [print('  %-8s %-24s %s' % r_) for r_ in rows]
     S = spots(R)
-    sheet(crops(img, S, 480), 3, stem + '_check100.png')
+    if w_out > 3.5:
+        wa = np.radians(w_ang)
+        S.append(('limb', 'Rìa xấu nhất (%d°)' % w_ang, lb.C + (lb.R0 - 40 * ks) * np.cos(wa), lb.C + (lb.R0 - 40 * ks) * np.sin(wa)))
+    ov = overview(img)
+    sheet(crops(img, S, 480) + [ov], 3, stem + '_check100.png')
     sheet(crops(img, S + spot, 192), 3, stem + '_check250.png')
-    print('\nMỞ XEM hai tờ crop rồi trả lời từng câu (số đo không bắt được mọi lỗi):\n  %s\n  %s' % (stem + '_check100.png',
-        stem + '_check250.png'))
-    [print('  - %s: %s' % (n_, ASK[k])) for k, n_, *_ in S + spot[:1]]
+    print('\nMỞ XEM ảnh toàn đĩa và hai tờ crop rồi trả lời từng câu (số đo không bắt được mọi lỗi):\n  %s\n  %s\n  %s' % (
+        stem + '.png', stem + '_check100.png', stem + '_check250.png'))
+    [print('  - %s: %s' % (n_, ASK[k])) for k, n_, *_ in S + [('full', ov[0])] + spot[:1]]
     return rows
 
 

@@ -53,13 +53,17 @@ def highland_trend(s, I, L, h):
             continue
         mid.append((a + b) / 2)
         top.append(np.percentile(L[k], 88))
-    if len(mid) < 5 or mid[-1] < 25:
+    if len(mid) < 5 or mid[-1] < 28:
         return None, None, 0.
-    H = I & (L / np.interp(h, mid, top) > .8)
-    t = np.array([np.median(s[H & (abs(h - m) < 1.5 + .06 * m)]) for m in mid])
-    ref = float(np.median(t[np.array(mid) >= 28][:3]))
+    H = I & (L / np.maximum(np.interp(h, mid, top), 1e-3) > .8)
+    t = np.array([np.median(s[k]) if (k := H & (abs(h - m) < 1.5 + .06 * m)).any() else np.nan for m in mid])
+    ok = np.isfinite(t)
+    if ok.sum() < 5 or not (ok & (np.array(mid) >= 28)).any():
+        return None, None, 0.
+    mid, t = np.array(mid)[ok], t[ok]
+    ref = float(np.median(t[mid >= 28][:3]))
     d = ref - np.convolve(np.r_[t[0], t, t[-1]], [.25, .5, .25], 'valid')
-    return np.array(mid), np.clip(np.where(np.array(mid) < 35, d, 0), -.025, .025), ref
+    return mid, np.clip(np.where(mid < 35, d, 0), -.025, .025), ref
 
 
 def guided(p, W, r, eps):
@@ -236,11 +240,12 @@ class Render:
                 1) ** .5 for q in p['amp']])
             # tắt màu dần về phía terminator theo góc nắng, không theo độ sáng
             v = v * smooth(blur(np.maximum(s.y, 0), 14 * s.ks), 44, 76) * smooth(s.h, 4, 13)
+        wb = (1., 1., 1.) if s.z is None else p['wb']
         # giảm màu vừa đủ ở chỗ rất sáng để không kênh nào chạm trần
-        big = np.max(ratios(v, p['wb']), 0)
+        big = np.max(ratios(v, wb), 0)
         t = np.clip(np.log(top / np.maximum(x, 1e-3)) / np.maximum(np.log(big), 1e-4), 0, 1)
         # chốt chặn cuối
-        a = np.stack([x * c for c in ratios(v * t, p['wb'])], -1)
+        a = np.stack([x * c for c in ratios(v * t, wb)], -1)
         a *= np.minimum(1, .976 / np.maximum(a.max(-1), 1e-3))[..., None]
         return (ped + (1 - ped) * np.clip(a * s.mask[..., None], 0, 1)).astype(np.float32)
 

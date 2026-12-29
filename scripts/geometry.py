@@ -21,10 +21,10 @@ def grab(path, t):
 def job(a):
     global _ref
     cv2.setNumThreads(1)
-    cid, path, t, rp, rt = a
+    cid, path, t, rp, rt, blk, sky, rsky = a
     if _ref is None:
         r = grab(rp, rt)[1]
-        _ref = *feats(r), ml.find_disc(r)
+        _ref = *feats(r), ml.find_disc(r, blk, rsky)
     g = grab(path, t)
     if g is None:
         return None
@@ -38,9 +38,9 @@ def job(a):
     P, Q = np.float32([rk[x.queryIdx] for x in m]), np.float32([k[x.trainIdx] for x in m])
     M, i = cv2.estimateAffinePartial2D(P, Q, method=cv2.RANSAC, ransacReprojThreshold=14 * g[1].shape[1] / 3840,
         maxIters=5000)
-    d1 = ml.find_disc(g[1])
+    d1 = ml.find_disc(g[1], blk, sky)
     # trăng lưỡi liềm, đĩa nhỏ: ít điểm khớp nhưng vẫn đúng, miễn là tâm và cỡ đĩa suy ra trùng với đĩa đo riêng trong khung đó
-    ok = M is not None and d0 and d1 and np.hypot(*(M @ [d0['cx'], d0['cy'], 1] - [d1['cx'], d1['cy']])) < .03 * d1['R'] and abs(
+    ok = M is not None and d0 and d1 and d0['edge'] >= .6 and d1['edge'] >= .6 and np.hypot(*(M @ [d0['cx'], d0['cy'], 1] - [d1['cx'], d1['cy']])) < .03 * d1['R'] and abs(
         np.hypot(M[0, 0], M[1, 0]) * d0['R'] / d1['R'] - 1) < .02
     if M is None or i.sum() < (12 if ok else 40):
         return cid, g[0], None
@@ -306,8 +306,9 @@ if __name__ == '__main__':
     cand = cand or [q for q in [grab(rc['path'], max(ml.spot(rc, 0) - .01, 0))] if q]  # đoạn dùng được chỉ vừa một keyframe
     if not cand:
         raise SystemExit('Trong đoạn dùng được của clip %s không có keyframe nào. Nới "spans" của nó trong project.json (null = cả clip) rồi chạy lại.' % rc['id'])
-    cand = [(q[0], ml.find_disc(q[1], sc.black), feats(q[1])) for q in cand]
-    cand = [q for q in cand if q[1]] or cand
+    rsky = bool(rc.get('sky'))
+    cand = [(q[0], ml.find_disc(q[1], sc.black, rsky), feats(q[1])) for q in cand]
+    cand = [q for q in cand if q[1] and q[1]['edge'] >= .6] or [q for q in cand if q[1]] or cand
     cand = [q for q in cand if q[1] and q[1]['full']] or cand
     hit = np.zeros((len(cand),) * 2)
     for i in range(len(cand)):
@@ -318,9 +319,9 @@ if __name__ == '__main__':
     off = [np.hypot(q[1]['cx'] / sc.fw - .5, q[1]['cy'] / sc.fh - .5) if q[1] else .5 for q in cand]
     rt = cand[int(np.argmax((hit.sum(1) + 1) * (1 - np.array(off))))][0]
     # clip ngắn vẫn cần vài mốc để biết Mặt Trăng trôi nhanh chậm ra sao
-    jobs = [(c['id'], c['path'], float(t), rc['path'], rt) for c in C for v0, v1 in ml.spans(c) for t in np.arange(max(v0 - .01, 0),
+    jobs = [(c['id'], c['path'], float(t), rc['path'], rt, sc.black, bool(c.get('sky')), rsky) for c in C for v0, v1 in ml.spans(c) for t in np.arange(max(v0 - .01, 0),
         max(v1 - min(1.2, .2 * (v1 - v0)), v0 + .1), min(a.every, max((v1 - v0) / 6, .3)))]
-    jobs.append((rc['id'], rc['path'], max(float(rt) - .005, 0), rc['path'], rt))  # chính frame mốc: tư thế của nó phải đúng tuyệt đối
+    jobs.append((rc['id'], rc['path'], max(float(rt) - .005, 0), rc['path'], rt, sc.black, rsky, rsky))  # chính frame mốc: tư thế của nó phải đúng tuyệt đối
     O = []
     with ProcessPoolExecutor(ml.workers(.9, 12), mp_context=ml.CTX) as ex:
         for r in ex.map(job, jobs, chunksize=4):
@@ -336,17 +337,33 @@ if __name__ == '__main__':
     D = [(P[k], Q[k]) for _, _, (P, Q, _d) in sub for k in [rng.permutation(len(P))[:160]]]
     med = lambda g: np.median([np.median(np.hypot(*lens_err(sc, P, Q, g).T)) for P, Q in D])
     r0 = med(sc.g)
-    g = fit_lens(sc, D)
-    r1 = med(g)
-    bend = np.abs(zoom(sc, np.concatenate([Q for P, Q in D]), g) - 1)
-    if r1 > .97 * r0 or np.percentile(bend, 99) > .15:
-        print('Không thấy méo ống kính đáng kể, bỏ qua mô hình méo' if r1 > .97 * r0 else
-            'Mô hình méo ra con số vô lý (%.0f%% ở mép) vì đĩa gần như đứng yên trong khung: bỏ qua, coi như không méo' % (100 * np.percentile(bend, 99)))
+    # chỉ khớp méo xuyên tâm khi các điểm khớp thật sự thay đổi khoảng cách tới tâm khung (kính bám sao chỉ xoay quanh tâm khung -> không tách được méo với tỷ lệ)
+    c_mid = np.array([sc.fw / 2, sc.fh / 2])
+    dr_rad = np.concatenate([np.abs(np.hypot(*(Q - c_mid).T) - np.hypot(*(P - c_mid).T)) for P, Q in D])
+    R_pr = float(np.median([c['R'] for c in C if c.get('R')] or [sc.fh / 4]))
+    rad_mv = float(np.percentile(dr_rad, 90)) / max(R_pr, 1.)
+    if rad_mv < .05:
+        print('Đĩa gần như không đổi khoảng cách tới tâm khung (%.2f bán kính): bỏ qua mô hình méo' % rad_mv)
         g, r1 = sc.g, r0
-    # đĩa: gộp điểm rìa của nhiều keyframe
-    full = [r for r in good if r[2][2] and r[2][2]['full']]
+    else:
+        g = fit_lens(sc, D)
+        r1 = med(g)
+        bend = np.abs(zoom(sc, np.concatenate([Q for P, Q in D]), g) - 1)
+        if r1 > .97 * r0 or np.percentile(bend, 99) > .15:
+            print('Không thấy méo ống kính đáng kể, bỏ qua mô hình méo' if r1 > .97 * r0 else
+                'Mô hình méo ra con số vô lý (%.0f%% ở mép) vì đĩa gần như đứng yên trong khung: bỏ qua, coi như không méo' % (100 * np.percentile(bend, 99)))
+            g, r1 = sc.g, r0
+    # đĩa: gộp điểm rìa của nhiều keyframe; ưu tiên đĩa có rìa thật (edge >= 0,6) và khớp cỡ đĩa của probe
+    has_d = [r for r in good if r[2][2]]
+    clean_d = [r for r in has_d if r[2][2]['edge'] >= .6 and (not sc.clip[r[0]].get('R') or abs(r[2][2]['R'] / sc.clip[r[0]]['R'] - 1) < .16)]
+    if not clean_d:
+        clean_d = [r for r in has_d if r[2][2]['edge'] >= .6]
+    if not clean_d:
+        print('CHÚ Ý: không khung nào vượt ngưỡng rìa sạch (edge >= 0,6); tạm dùng toàn bộ khung tìm được')
+        clean_d = has_d
+    full = [r for r in clean_d if r[2][2]['full']]
     part = not full  # không khung nào chứa trọn đĩa: lấy cung rìa của nhiều khung rải khắp buổi quay, mỗi khung cho một phần vòng tròn
-    full = full or [r for r in good if r[2][2]]
+    full = full or clean_d
     full = [full[i] for i in np.linspace(0, len(full) - 1, min(len(full), 30 if part else 10)).astype(int)]
     edge = []
     for cid, t, (P, Q, d) in full:
@@ -390,8 +407,10 @@ if __name__ == '__main__':
     cx, cy, R, e = circle(g)
     R = float(R)
     S = int(np.ceil(2 * (R * 1.08 + 12) / 32 / 2) * 64)
-    print('Đĩa: bán kính %.2f px, lệch trung vị %.2f px (núi ở rìa làm lệch 1-2 px là bình thường), canvas %d px' % (R,
-        np.median(abs(e)), S))
+    er = float(np.median(abs(e)))
+    print('Đĩa: bán kính %.2f px, lệch trung vị %.2f px (núi ở rìa làm lệch 1-2 px là bình thường), canvas %d px' % (R, er, S))
+    if er > .005 * R:
+        print('  XEM LẠI: rìa sáng lệch nhiều (%.2f px = %.1f%% bán kính), kiểm tra geometry.png xem vòng tròn có ôm khít rìa không.' % (er, 100 * er / R))
     utc = C[len(C) // 2]['utc']
     sc.poses = {**poses, '_': np.array([[0., 1, 0, 0, 0]])}
     cv = dict(S=S, R=R, X0=[float(cx), float(cy)], phi=0., mirror=1)
@@ -415,6 +434,9 @@ if __name__ == '__main__':
     c = view()
     sun, seen, _ = sunlight(c)
     ph = ml.phase_angle(utc) if utc else None
+    utc_user = any(c_.get('utc_user') for c_ in C)
+    has_sky = any(c_.get('sky') for c_ in C)
+    eclipse = False
     if a.phase is not None:
         ph = a.phase
     elif ph is None and seen is None:
@@ -427,13 +449,17 @@ if __name__ == '__main__':
     elif seen is None:
         print('Các clip chỉ quay tới phần có nắng, không thấy ranh giới sáng tối: góc pha và hướng nắng tính từ giờ quay trong file')
     elif abs(ph - seen) > 10 and ph < 9:
+        eclipse = ph < 3
         print('CHÚ Ý: theo giờ trong file thì trăng gần tròn, nhưng trong ảnh có một phần đĩa tối. Đêm nguyệt thực thì đúng là vậy; '
             'không phải thì đồng hồ của máy sai, hỏi người dùng quay lúc nào rồi chạy lại probe.py với --utc.')
-    elif abs(ph - seen) > 10:
-        print('CHÚ Ý: đồng hồ của máy sai. Giờ trong file là %s UTC, lúc đó góc pha là %.0f độ, nhưng trong ảnh là khoảng %.0f độ. '
-            'Bỏ giờ này và lấy góc pha theo ảnh; biết giờ đúng thì chạy lại probe.py với --utc.' % (utc.replace('T', ' ')[:16], ph, seen))
-        ph, utc = seen, ''
-        W.save(clips=[dict(c, utc='') for c in W.load()['clips']])
+    elif seen < ph - (20 if has_sky else 10) or seen > ph + 20:
+        if utc_user:
+            print('CHÚ Ý: giờ --utc bạn nhập (%s UTC) cho góc pha %.0f độ, nhưng đo từ ảnh là khoảng %.0f độ (vẫn giữ giờ --utc bạn nhập; kiểm tra lại nếu sai).' % (utc.replace('T', ' ')[:16], ph, seen))
+        else:
+            print('CHÚ Ý: đồng hồ của máy sai. Giờ trong file là %s UTC, lúc đó góc pha là %.0f độ, nhưng trong ảnh là khoảng %.0f độ. '
+                'Bỏ giờ này và lấy góc pha theo ảnh; biết giờ đúng thì chạy lại probe.py với --utc.' % (utc.replace('T', ' ')[:16], ph, seen))
+            ph, utc = seen, ''
+            W.save(clips=[dict(c, utc='') for c in W.load()['clips']])
     lib = ml.libration(utc) if utc else None
     if a.north is not None:
         cv.update(phi=a.north, mirror=a.mirror)
@@ -465,7 +491,7 @@ if __name__ == '__main__':
     print('Hướng Mặt Trời: góc %.0f độ trong ảnh (0 = phải, 90 = dưới, 180 = trái) | góc pha %.1f độ (0 = trăng tròn, 90 = bán nguyệt), '
         '%s' % (u, ph, 'không đo được từ ảnh' if seen is None else 'đo từ ảnh được %.0f độ' % seen))
     W.save(geom=[float(v) for v in g], canvas=cv, phase=float(ph), sun_dir=u, ref_frame=[rc['id'], float(rt)], part=part,
-        lib=lib, features=ml.crater_xy(lib))
+        eclipse=eclipse, lib=lib, features=ml.crater_xy(lib))
     v = cv2.cvtColor(np.clip(c * 255 / max(np.percentile(c, 99.8), 1), 0, 255).astype(np.uint8), cv2.COLOR_GRAY2BGR)
     cv2.circle(v, (S // 2, S // 2), int(round(R)), (0, 200, 255), 1, cv2.LINE_AA)
     for k, (x, y) in ml.crater_xy(lib).items():

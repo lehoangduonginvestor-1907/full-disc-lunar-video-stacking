@@ -106,7 +106,7 @@ def job(a):
         t, NM, q = cache[c]
         n0 = NM[i].astype(float)
         end = ml.run_end(sc.clip[c], t[i])
-        good = i + 1 < len(t) and t[i + 1] <= end + 2e-3 and np.median(q[i + 1][ref.w > .8][:, 0]) > .35
+        good = i + 1 < len(t) and t[i + 1] <= end + 2e-3 and sc.frame_q(q[i + 1], NM[i + 1], sc.mask_nodes(ref)) > .35
         if good:
             vel = (NM[i + 1] - n0) / (t[i + 1] - t[i])
         elif i and ml.run_end(sc.clip[c], t[i - 1]) == end:

@@ -18,7 +18,7 @@ if _lack:
     raise SystemExit('Máy thiếu thư viện Python: %s. Hỏi người dùng rồi cài bằng lệnh:\n  "%s" -m pip install %s' % (', '.join(_lack), sys.executable, ' '.join(_lack)))
 import numpy as np, cv2
 
-VERSION = '1.4.0'  # phải trùng với "version" trong SKILL.md; probe.py tự so hai số này
+VERSION = '1.5.0'  # phải trùng với "version" trong SKILL.md; probe.py tự so hai số này
 CTX = multiprocessing.get_context('spawn')  # cùng một cách mở tiến trình trên Windows, macOS, Linux
 np.set_printoptions(precision=2, suppress=True, linewidth=200)
 
@@ -246,43 +246,57 @@ def _pq(f):
     return [(lut[Y] + n >> 8).astype(np.uint8)] + [np.ascontiguousarray(u, np.uint8) for u in c]
 
 def _deep(path):
-    """hệ số đưa ảnh thô trên 8 bit về thang 0..65535. Camera 10, 12, 14 bit ghi số vào phần thấp của 16 bit, có chương trình lại dồn lên phần cao"""
+    """-> (hệ số đưa ảnh thô trên 8 bit về thang 0..65535, mức nền đen phần cứng cần trừ trước khi lấy căn).
+    Camera 10, 12, 14 bit ghi số vào phần thấp của 16 bit, có chương trình lại dồn lên phần cao; nhiều camera thiên văn còn cộng thêm một
+    độ lệch nền đen (offset/pedestal) vài trăm tới ~1000 ADU."""
     if path not in _DEEP:
         import av
-        d, top = 16, 0
+        d, top, stats = 16, 0, []
         if path.lower().endswith('.ser'):
             with open(path, 'rb') as f:
                 d = int.from_bytes(f.read(38)[34:38], 'little')
         with av.open(path) as c:
             s = vid(c)
-            for k in (.1, .5, .9):
-                c.seek(int(k * (s.duration or 0)), stream=s)
+            for frac in (.1, .5, .9):
+                c.seek(int(frac * (s.duration or 0)), stream=s)
                 for f in itertools.islice(_decode(c, s), 1):
-                    top = max(top, int(np.frombuffer(f.planes[0], np.uint16).max()))
+                    arr = np.frombuffer(f.planes[0], np.uint16).reshape(f.height, -1)[:, :f.width]
+                    top = max(top, int(arr.max()))
+                    stats.append(tuple(float(v) for v in np.percentile(arr[::4, ::4], (1, 5, 99.5))))
         d = d if 8 < d < 16 and top < 1 << d else next((b for b in (10, 12, 14) if d < 16 and top < 1 << b), 16)
-        _DEEP[path] = 65535 / ((1 << d) - 1)
+        k = 65535 / ((1 << d) - 1)
+        peds = [p1 if p1 > 0 and (p5 - p1) < max(.02 * p995, 128. / k) and p5 < .15 * p995 else 0. for p1, p5, p995 in stats]
+        ped = round(float(np.median(peds)), 1) if peds and all(v > 0 for v in peds) else 0.
+        _DEEP[path] = (k, ped)
     return _DEEP[path]
 
 
 _DEEP, _ROOT = {}, {}
 
 
-def _raw16(f, k):
-    """ảnh thô trên 8 bit của camera thiên văn (gần như luôn tuyến tính) -> 8-bit 4:2:0 mã hóa căn bậc hai, để vùng tối không bị vón bậc"""
+def _raw16(f, dp):
+    """ảnh thô trên 8 bit của camera thiên văn (gần như luôn tuyến tính) -> 8-bit 4:2:0 mã hóa căn bậc hai, để vùng tối không bị vón bậc.
+    Nếu có độ lệch nền đen phần cứng (ped > 0), trừ ngay trong miền tuyến tính trước khi lấy căn để giữ đúng tỷ lệ màu R/G, B/G và dùng căn có dấu quanh mức 16."""
+    k, ped = dp if isinstance(dp, tuple) else (dp, 0.)
     gray = f.format.name.startswith('gray')
     if not gray:
         f = f.reformat(format='rgb48le')
     p = f.planes[0]
     a = np.frombuffer(p, np.uint16).reshape(p.height, -1)[:, :p.width * (1 if gray else 3)]
-    if k not in _ROOT:
-        _ROOT[k] = (16 + 219 * np.sqrt(np.minimum(np.arange(65536) * (k / 65535), 1))).astype(np.float32)
+    key = (k, ped)
+    if key not in _ROOT:
+        if ped > 0:
+            x = (np.arange(65536, dtype=np.float32) - ped) * (k / max(65535. - ped * k, 1.))
+            _ROOT[key] = (16 + 219 * np.sign(x) * np.sqrt(np.minimum(np.abs(x), 1.))).astype(np.float32)
+        else:
+            _ROOT[key] = (16 + 219 * np.sqrt(np.minimum(np.arange(65536) * (k / 65535), 1))).astype(np.float32)
     y, x = np.random.default_rng(int(a[::64, ::64].sum())).integers(0, 32, 2)
     if a.shape not in _DITHER:
         _DITHER[a.shape] = np.random.default_rng(0).random((a.shape[0] + 32, a.shape[1] + 32), np.float32)
-    a = _ROOT[k][a] + _DITHER[a.shape][y:y + a.shape[0], x:x + a.shape[1]]
+    a = _ROOT[key][a] + _DITHER[a.shape][y:y + a.shape[0], x:x + a.shape[1]]
     n = (a.shape[0] // 2, p.width // 2)
     if gray:
-        return [a.astype(np.uint8)] + [np.full(n, 128, np.uint8)] * 2
+        return [np.clip(a, 0, 255).astype(np.uint8)] + [np.full(n, 128, np.uint8)] * 2
     a = a.reshape(p.height, p.width, 3)
     y = a @ np.float32([.299, .587, .114])
     c = [cv2.resize((a[..., i] - y) * q, n[::-1], interpolation=cv2.INTER_AREA) for i, q in ((2, .5772), (0, .7295))]
@@ -508,7 +522,16 @@ def find_disc(Y, black=16, sky=False):
     v = [cv2.remap(s, (x + q * R * np.cos(t)).astype(np.float32)[None], (y + q * R * np.sin(t)).astype(np.float32)[None], cv2.INTER_LINEAR,
         borderValue=-99)[0] for q in (.92, 1.07)]
     j = v[1] > -50
-    return dict(cx=(x + .5) * k - .5, cy=(y + .5) * k - .5, R=R * k, arc=arc, edge=float((v[1] < .5 * v[0])[j].mean()) if j.sum() > 4 else 1.,
+    edge = float((v[1] < .5 * v[0])[j].mean()) if j.sum() > 4 else 1.
+    # kiểm tra cả vòng 1,07 R trong khung (không chỉ cung arc): ảnh cận cảnh chỉ có một mảnh rìa có thể khớp nhầm vòng tròn nhỏ nằm lọt trong mặt đất sáng
+    ta = np.radians(np.arange(0, 360, 3.))
+    vo = cv2.remap(s, (x + 1.07 * R * np.cos(ta)).astype(np.float32)[None], (y + 1.07 * R * np.sin(ta)).astype(np.float32)[None],
+        cv2.INTER_LINEAR, borderValue=-99)[0]
+    inf = vo > -50
+    vin = float(np.median(v[0][j])) if j.sum() > 4 else float(np.median(v[0]))
+    if inf.sum() > 10 and (vo[inf] > .4 * max(vin, 10.)).mean() > .20:
+        edge = 0.
+    return dict(cx=(x + .5) * k - .5, cy=(y + .5) * k - .5, R=R * k, arc=arc, edge=edge,
         full=bool(x - R > 2 and y - R > 2 and x + R < w - 3 and y + R < h - 3))
 
 def sky_level(Y, black, d):
@@ -685,7 +708,7 @@ def shared_fit(y, J, G, B, lam=.02, it=8, k=2.5):
         f = (B * c[G]).sum(1)
         m = np.bincount(J, w * (y - f), n) / W
         e = y - f - m[J]
-        s = 1.48 * np.median(abs(e - np.median(e)))
+        s = max(1.48 * float(np.median(abs(e - np.median(e)))), 1e-6)
         w = 1 / (1 + (e / (k * s)) ** 2)
     return c, m, s
 
@@ -747,11 +770,27 @@ class Scene:
         return d * (1 + g[2] * r + g[3] * r ** 2 + g[4] * r ** 3)
 
     def distort(s, U):
-        d = U.copy()
         g = s.g
+        # ngoài miền đơn điệu (khi a1 < 0 và bán kính lớn), kéo dài tuyến tính theo độ dốc 0,3 để góc canvas không bị gập ngược vào đĩa
+        rho = np.linspace(0., 6., 1201)
+        r2 = rho * rho
+        du = 1 + 3 * g[2] * r2 + 5 * g[3] * r2 ** 2 + 7 * g[4] * r2 ** 3
+        bad = np.nonzero(du < .3)[0]
+        if len(bad):
+            rc = float(rho[max(bad[0] - 1, 0)])
+            rc2 = rc * rc
+            uc = rc * (1 + g[2] * rc2 + g[3] * rc2 ** 2 + g[4] * rc2 ** 3)
+            un = np.hypot(U[..., 0], U[..., 1]) / s.rn
+            far = un > uc
+        else:
+            far = None
+        d = U.copy()
         for _ in range(6):
             r = (d ** 2).sum(-1, keepdims=True) / s.rn ** 2
-            d = U / (1 + g[2] * r + g[3] * r ** 2 + g[4] * r ** 3)
+            d = U / np.maximum(1 + g[2] * r + g[3] * r ** 2 + g[4] * r ** 3, .2)
+        if far is not None and far.any():
+            rn_ = rc + (un[far] - uc) / .3
+            d[far] = U[far] * (rn_ / np.maximum(un[far], 1e-9))[:, None]
         return d + g[:2]
 
     def pose(s, clip, t):
@@ -801,9 +840,9 @@ class Scene:
         s.VF = {c: (z['d|' + c][0], z['f|' + c]) for c in s.VD if 'f|' + c in z.files}
 
     def _signed(s, L):
-        """clip đã trừ nền trời: mức dưới đen là số âm, xem sky_lut"""
+        """clip đã trừ nền trời hoặc cảm biến 16-bit đã trừ nền đen phần cứng: mức dưới đen là số âm, xem sky_lut và _raw16"""
         b = int(s.black)
-        if b and any(c.get('sky') for c in s.clip.values()):
+        if b and any(c.get('sky') or c.get('raw', 0) > 8 for c in s.clip.values()):
             L = L.copy()
             L[:b] = -L[2 * b:b:-1]
         return L
@@ -842,6 +881,18 @@ class Scene:
 
     def inside(s, nm, m=20):
         return (nm[..., 0] > m) & (nm[..., 0] < s.fw - m) & (nm[..., 1] > m) & (nm[..., 1] < s.fh - m)
+
+    def mask_nodes(s, ref):
+        """mặt nạ nút sáng dùng chung cho quang trắc, xếp hạng và màu; lưỡi liềm rất mỏng thì nới ngưỡng để còn đủ nút"""
+        m = ref.w > .8
+        return m if m.sum() >= 20 else ref.w > .5
+
+    def frame_q(s, q, nm, m, margin=8, least=6):
+        """độ nét trung vị của một frame, chỉ tính trên nút sáng nằm trong khung hình (đĩa lớn hơn khung thì nút ngoài khung có q=0)"""
+        k = m & s.inside(nm, margin)
+        if k.sum() < min(least, max(int(m.sum()), 1)):
+            return 0.
+        return float(np.median(q[k, 0]))
 
     @staticmethod
     def roi(Y, nm, pad=6):
@@ -1145,11 +1196,16 @@ class Limb:
     def dist(s, e):
         return (s.r - s.R0 - s.tab(e)).astype(np.float32)
 
+    def _span(s):
+        """tầm tìm rìa quanh R0 (px lưới 2x): đủ rộng cho Trăng thấp bị khí quyển ép dẹt tới ~3,5%"""
+        return float(np.clip(.036 * s.R0, 14., 36.))
+
     def contour(s, L):
         P = s.polar(L)
         RR = s.RR
-        I = np.median(P[:, (RR > -26) & (RR < -10)], 1)
-        k = np.nonzero((RR > -14) & (RR < 14))[0]
+        sp = s._span()
+        I = np.median(P[:, (RR > -sp - 20) & (RR < -sp - 4)], 1)
+        k = np.nonzero((RR > -sp) & (RR < sp))[0]
         Q = P[:, k] / np.maximum(I[:, None], 1e-3)
         e, wide = np.zeros((2, s.NT))
         ok = (I > .1 * np.percentile(I[s.AW > .9], 50)) & (s.AW > 0)
@@ -1162,7 +1218,7 @@ class Limb:
             e[i] = RR[k[j]] + .25 * (Q[i, j] - .5) / max(Q[i, j] - Q[i, j + 1], 1e-6)
             wide[i] = .25 * ((Q[i, j:] > .25).argmin() or 99) + .25 * ((Q[i, j::-1] < .75).argmin() or 99)
         # Rìa thật chuyển từ sáng sang tối trong vài px. Ở mép bóng Trái Đất hay mép phần được quay thì số đo rơi vào quầng sáng thoai thoải,
-        # có khi lệch hơn chục px: bỏ. Đừng bỏ theo độ lệch không thôi, Trăng thấp bị ép dẹt lệch thật tới 8 px
+        # có khi lệch hơn chục px: bỏ. Đừng bỏ theo độ lệch không thôi, Trăng thấp bị ép dẹt lệch thật tới 3,5% bán kính
         sharp = wide < 2.5 * np.median(wide[ok]) + 2
         c = s.circle(e, ok & sharp)
         ok &= sharp | (abs(e - c) < 3)
@@ -1219,7 +1275,8 @@ class Limb:
             c = np.linalg.solve((P * w[:, None]).T @ P + 12 * np.eye(3), (P * w[:, None]).T @ e)
             r = abs(e - P @ c)
             w = a / (1 + (r / (2.5 * max(np.median(r[lit]), .3))) ** 2)
-        return np.clip(P @ c, -14, 14)
+        sp = s._span()
+        return np.clip(P @ c, -sp, sp)
 
     def extend(s, e, ok, c):
         """Điền những góc không đo được rìa (phía đêm, trong bóng Trái Đất, cung không ai quay tới): theo đường tròn c, cộng phần lệch ở đầu gần
@@ -1241,9 +1298,10 @@ class Limb:
         e = e - c0
         P = s.polar(np.ascontiguousarray(raw).astype(np.float32), c0)
         RR = s.RR
-        k = np.nonzero((RR > -16) & (RR < 12))[0]
+        sp_m = float(np.clip(.025 * s.R0, 12., 28.))
+        k = np.nonzero((RR > -sp_m - 4) & (RR < sp_m))[0]
         e2 = np.where((s.delta <= 88) | (s.near > .99), e, np.nan)
-        lim = .1 * np.percentile(np.median(P[s.delta < 60][:, (RR > -26) & (RR < -10)], 1), 50)
+        lim = .1 * np.percentile(np.median(P[s.delta < 60][:, (RR > -sp_m - 16) & (RR < -sp_m)], 1), 50)
         for i in np.nonzero((s.delta > 88) & (s.delta <= 115) & (s.near <= .99))[0]:
             q = P[i, k]
             pk = q[RR[k] < 3].max()
@@ -1254,7 +1312,7 @@ class Limb:
                 e2[i] = RR[k[j]] + .25 * (q[j] - .4 * pk) / max(q[j] - q[j + 1], 1e-6)
         ok = np.isfinite(e2)
         e2 = np.interp(np.arange(s.NT), np.nonzero(ok)[0], e2[ok], period=s.NT)
-        f = cv2.medianBlur(np.clip(e2, -8, 8).astype(np.float32)[:, None], 5)
+        f = cv2.medianBlur(np.clip(e2, -sp_m, sp_m).astype(np.float32)[:, None], 5)
         # Hai mũi trăng toàn núi và khe tối. Đường bao phải bắc thẳng qua khe hẹp dưới 3 độ: đi theo từng khe thì gọt luôn sườn núi sáng hai bên
         f = cv2.morphologyEx(np.concatenate([f[-99:], f, f[:99]]), cv2.MORPH_CLOSE, np.ones((61, 1), np.uint8))[99:-99]
         f = s.wrap(f[:, 0], 5.)

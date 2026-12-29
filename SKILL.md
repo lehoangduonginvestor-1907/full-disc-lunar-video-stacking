@@ -3,7 +3,7 @@ name: moon-video-stacking
 description: Biến các clip quay Mặt Trăng qua kính thiên văn (điện thoại gí thị kính, máy ảnh DSLR/mirrorless, camera khác) thành một ảnh nét và sạch - chọn những giây nét nhất, căn, stack, làm nét, ra bản màu tự nhiên, mineral moon hoặc đơn sắc, tự kiểm tra lỗi - và chỉ cách quay (máy, định dạng, số phút, phơi sáng). Dùng skill này mỗi khi người dùng có video Mặt Trăng cần xử lý, hỏi nên quay Mặt Trăng thế nào, nhắc tới stack trăng, lucky imaging, mineral moon, drizzle, hoặc PIPP, AutoStakkert, WaveSharp, RegiStax cho Mặt Trăng, hỏi vì sao ảnh trăng bị mờ, viền, vệt giun hay sai màu, hoặc muốn so clip đêm nay với đêm trước, kể cả khi họ chỉ nói "xử lý đống video trăng này đi". Use for any request to film, stack, sharpen or colour-process Moon videos (lunar lucky imaging with a phone or camera on a telescope). Không dùng cho ảnh bầu trời sâu hoặc hành tinh.
 license: MIT
 metadata:
-  version: "1.4.0"
+  version: "1.5.0"
   author: "Lê Hoàng Dương + Claude Opus 5.6"
 ---
 
@@ -19,7 +19,7 @@ Nếu có file `references/cua-toi.md` thì đọc nó trước: đó là ghi ch
 
 1. **Đo trước, quyết sau.** Các công cụ tự suy ra tham số từ dữ liệu. Con số của các đêm mẫu trong `references/` chỉ là mốc để so sánh; chép chúng sang đêm khác là cách nhanh nhất để làm hỏng ảnh, vì cỡ đĩa, seeing, góc nắng và vị trí điện thoại đều đã khác.
 2. **Chỉ dùng xử lý tín hiệu thật.** Không dùng AI phóng to hay vẽ thêm chi tiết. Mọi chi tiết trong ảnh cuối phải có trong dữ liệu.
-3. **Không tin một bản render chỉ vì bảng số toàn "đạt".** Viền kép, vệt giun, vòng mờ quanh hố nhỏ, cặp màu giả chỉ lộ khi phóng 100-500%. Phải mở tờ crop ra nhìn.
+3. **Không tin một bản render chỉ vì bảng số toàn "đạt".** Viền kép, vệt giun, vòng mờ quanh hố nhỏ, chỏm sọc ở rìa cục bộ hay cặp màu giả chỉ lộ khi nhìn bằng mắt. Phải mở **cả ảnh toàn đĩa** lẫn hai tờ `_check100.png` (có ô toàn đĩa 360° kéo sáng nền/rìa) và `_check250.png`.
 4. **Không ghi đè.** Mỗi đêm một thư mục làm việc mới, mỗi lần thử một tên file mới. Clip gốc chỉ đọc.
 
 ## Khi người dùng chưa quay, hoặc hỏi nên quay thế nào
@@ -91,17 +91,20 @@ Kiểu ảnh của bước 8: `natural`, `mineral`, `mono`, và hai ảnh trung 
 
 Bộ công cụ đã thử tới đâu, để biết khi nào phải cẩn thận hơn:
 
-- **Clip thật:** trăng tàn, trăng đang lên, gần bán nguyệt; 4K và 1080p, quay bằng một điện thoại Galaxy Note 20 gí thị kính; file SER đơn sắc do PIPP xuất ra.
-- **Clip thật của máy khác**, mỗi máy một clip công khai: Canon 550D, Canon 7D qua kính 2500 mm (đĩa to gần gấp đôi khung), iPhone 5s gí thị kính, máy quay Sony Handycam. Cả bốn ra ảnh sạch, đúng hướng; số đo ở cuối `references/moc-so-sanh.md`. Hai clip điện thoại khác bị từ chối đúng, vì Mặt Trăng to hơn vòng nhìn của thị kính.
-- **Clip giả lập có đáp án** (dựng từ ảnh Mặt Trăng đã biết, qua mô hình kính, khí quyển, máy quay rồi nén thật, xong so ảnh ra với đáp án): 77 kịch bản, cả 77 chạy tới cuối. Có đủ loại file (điện thoại từ 480p tới 8K, HDR, AV1; máy ảnh quét xen kẽ, Log, ProRes, MXF; SER và AVI thô), mọi pha từ lưỡi liềm tới trăng tròn, nguyệt thực một phần, mây, tối góc mạnh, kính bám sao, đĩa to hơn khung hoặc trôi khỏi khung, tay chạm vào máy, đồng hồ sai. Độ giống đáp án trung vị 0,997 (1 là trùng khít). Kém nhất: đĩa chỉ rộng 260 px (0,983), khí quyển rất xấu (0,986), clip quá tối hoặc kính có bóng ma (0,987). Bảng kiểm báo HỎNG đúng ở hai chỗ: máy tự làm nét rất gắt và khí quyển rất xấu. Mỗi clip giả lập chưa tới 20 giây nên mục "nhiễu" gần như lúc nào cũng báo XEM LẠI; clip thật dài hơn thì hết
-- **Chưa thử trên clip thật:** file gốc chép thẳng từ DSLR hay mirrorless, HDR, Log, camera thiên văn màu, kính có bám sao; macOS và Linux. Clip giả lập không thay được những thứ đó: chạy từng bước, xem kỹ từng ảnh kiểm tra và báo người dùng đây là lần đầu.
+- **Clip thật:**
+  - Điện thoại Galaxy Note 20 gí thị kính (4K & 1080p, nhiều pha); 4 clip công khai đời cũ (Canon 550D, Canon 7D đĩa tràn khung, iPhone 5s, Sony Handycam); SER đơn sắc PIPP.
+  - Bộ 16 clip dữ liệu mở đa nguồn đã kiểm định ở bản `1.5.0`: camera thiên văn SER màu 16-bit (ZWO ASI662MC có pedestal 1000 ADU, ASI715MC cận cảnh), DSLR/mirrorless gốc (Olympus PEN-F MOV, Panasonic DMC-FZ1000 mosaic), video 10-bit HDR HLG 1440p60 (cả trọn đĩa lẫn đĩa tràn khung 186%), kính bám sao Alt-Az xoay trường 98° (ZWO Seestar S50), trăng lưỡi liềm mỏng 10%, trăng tròn bẹt khí quyển có quầng, và nguyệt thực sâu 55% (2018).
+- **Clip giả lập có đáp án** (dựng từ ảnh Mặt Trăng đã biết, qua mô hình kính, khí quyển, máy quay rồi nén thật, xong so ảnh ra với đáp án): 77 kịch bản, cả 77 chạy tới cuối. Có đủ loại file (điện thoại từ 480p tới 8K, HDR, AV1; máy ảnh quét xen kẽ, Log, ProRes, MXF; SER và AVI thô), mọi pha từ lưỡi liềm tới trăng tròn, nguyệt thực một phần, mây, tối góc mạnh, kính bám sao, đĩa to hơn khung hoặc trôi khỏi khung, tay chạm vào máy, đồng hồ sai. Độ giống đáp án trung vị 0,997 (1 là trùng khít). Kém nhất: đĩa chỉ rộng 260 px (0,983), khí quyển rất xấu (0,986), clip quá tối hoặc kính có bóng ma (0,987). Bảng kiểm báo HỎNG đúng ở hai chỗ: máy tự làm nét rất gắt và khí quyển rất xấu. Mỗi clip giả lập chưa tới 20 giây nên mục "nhiễu" gần như lúc nào cũng báo XEM LẠI; clip thật dài hơn thì hết.
+- **Chưa thử trên clip thật:** video Log thật từ máy ảnh (S-Log3/C-Log3/V-Log); macOS và Linux. Với những nguồn đó hãy chạy từng bước, xem kỹ từng ảnh kiểm tra và báo người dùng đây là lần đầu.
 
 ## Vòng tự kiểm tra
 
 Đây là chỗ dễ làm qua loa nhất, và là chỗ quyết định ảnh đẹp hay hỏng. Với mỗi bản render định giao:
 
-1. Mở cả hai tờ `_check100.png` và `_check250.png`. Với **từng ô**, viết một câu trả lời cho câu hỏi mà `render.py` in ra: thấy gì, đạt hay không. Nếu câu trả lời là "trông ổn" mà không nêu được thấy cái gì thì coi như chưa nhìn.
-   Sau đó nhìn lại từng ô thêm một lượt mà không theo câu hỏi, vì câu hỏi chỉ nhắc tới lỗi đã biết. Thấy thứ lạ mà không chắc là thật thì dựng thêm `--style raw` và so bằng `check.py --compare` (lệnh ở mục 2): thứ mà bản raw không có dấu vết thì nghi là do xử lý sinh ra.
+1. Mở **cả 3 ảnh**: ảnh toàn đĩa `<tên>_<style>.png`, tờ `_check100.png` và tờ `_check250.png`.
+   - Trước hết, nhìn **ảnh toàn đĩa** và ô **`Toàn đĩa 360°, kéo sáng nền/rìa`** trong `_check100.png`: rà đủ 4 góc phần tư rìa (12h, 3h, 6h, 9h) xem có viền kép mờ, chỏm sọc, mảng xám bám rìa, gập góc hay vết cắt thẳng không. Nếu thấy vết cắt thẳng hoặc góc khuyết đen, **bắt buộc đối chiếu với `probe.png`/frame gốc** để xác nhận và nói rõ với người dùng đó là do cảm biến gốc không quay tới hay do lỗi xử lý.
+   - Sau đó, với **từng ô crop**, viết một câu trả lời cho câu hỏi mà `render.py` in ra: thấy gì, đạt hay không. Nếu câu trả lời là "trông ổn" mà không nêu được thấy cái gì thì coi như chưa nhìn.
+   - Cuối cùng nhìn lại từng ô thêm một lượt mà không theo câu hỏi, vì câu hỏi chỉ nhắc tới lỗi đã biết. Thấy thứ lạ mà không chắc là thật thì dựng thêm `--style raw` và so bằng `check.py --compare` (lệnh ở mục 2): thứ mà bản raw không có dấu vết thì nghi là do xử lý sinh ra.
 2. Có dòng "XEM LẠI", "HỎNG" hoặc một câu trả lời xấu thì chọn **một** núm trong bảng dưới, chạy lại đúng bước đó với tên mới, rồi so hai bản: `python S/check.py --work W --compare A.tif B.tif --out so.png`.
 3. Giữ bản tốt hơn, ghi lại đã đổi gì và vì sao. Sau 4 vòng mà vẫn chưa đạt thì dừng, giao bản tốt nhất và nói rõ còn lỗi gì.
 

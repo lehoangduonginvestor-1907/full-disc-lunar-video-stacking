@@ -11,7 +11,7 @@ def seg(a):
     cid, t0, n, rp = a
     sc = ml.scene()
     ref = sc.ref(rp)
-    m = ref.w > .8
+    m = sc.mask_nodes(ref)
     acc, cov = np.zeros((2, sc.S, sc.S))
     ws = 0
     nm = None
@@ -21,11 +21,12 @@ def seg(a):
         g = ref.lw / np.maximum(q[..., 2], 8)
         c = sc.grid.dense(sc.margin(nm, 4, 24))  # chỗ khung không chứa tới thì không được tính vào trung bình
         F = sc.canon(Y, ml.compose(nm, ml.blur(d, 1.)), cv2.INTER_LANCZOS4) * sc.grid.dense(np.clip(g, .4, 2.5))
-        w = max(np.median(q[m][:, 0]), .05) ** 2
+        w = max(sc.frame_q(q, nm, m), .05) ** 2
         acc += F * w * c
         cov += w * c
         ws += w
-        st.append(np.median(np.hypot(*d[m].T)))
+        mi = m & sc.inside(nm, 8)
+        st.append(np.median(np.hypot(*d[mi].T)) if mi.any() else 9.)
     return acc / max(ws, 1e-9), ws / max(len(st), 1), np.median(st) if st else 9, cov / max(ws, 1e-9)
 
 def scan(a):
@@ -184,9 +185,10 @@ def photocal(sc, K, ref, tone, moon=None):
     kn = np.array([4, 14, 28, 45, 65, 85, 105, 125, 145, 165, 185, 205, 220.]) * top / 219
     nk = len(kn)
     m = cv2.erode((ref.w > .98).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
-    m = m if m.sum() > 60 else ref.w > .8
+    m = m if m.sum() > 60 else sc.mask_nodes(ref)
     my, mx = np.nonzero(m)
     nj, nc = len(my), len(sc.ids)
+    min_ok = 20 if nj >= 40 else max(8, int(.5 * nj))
     gs = sc.fw / 24
     nvx, nvy = 25, int(np.ceil(sc.fh / gs)) + 1
     nv = nvx * nvy
@@ -203,7 +205,7 @@ def photocal(sc, K, ref, tone, moon=None):
         return np.stack([k, k + 1, k + nvx, k + nvx + 1], 1), np.stack([(1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy], 1)
 
     Ys, J, X, F, P, fc = [], [], [], [], [], []
-    good = {c: np.nonzero(np.median(K[f'{c}|q'][:, m, 0], 1) > .4)[0] for c in sc.ids if f'{c}|q' in K}
+    good = {c: np.nonzero([sc.frame_q(q_, nm_, m) > .4 for q_, nm_ in zip(K[f'{c}|q'], K[f'{c}|nm'])])[0] for c in sc.ids if f'{c}|q' in K}
     skip = 2 if sum(map(len, good.values())) > 80 else 1
     for ic, c in enumerate(sc.ids):
         if c not in good:
@@ -211,7 +213,7 @@ def photocal(sc, K, ref, tone, moon=None):
         q, nm, d = K[f'{c}|q'], K[f'{c}|nm'], K[f'{c}|d']
         for i in good[c][::skip]:
             y, xy, ok = pick(q[i], nm[i], d[i])
-            if ok.sum() < 20:
+            if ok.sum() < min_ok:
                 continue
             Ys.append(y[ok])
             J.append(np.nonzero(ok)[0])
@@ -220,14 +222,18 @@ def photocal(sc, K, ref, tone, moon=None):
             P.append(nm[i][nm.shape[1] // 2, nm.shape[2] // 2])
             fc.append(ic)
     if not Ys:
-        raise SystemExit('Không keyframe nào đủ nét và đủ sáng để đo sáng tối. Xem lại calibrate.png, bỏ các clip mờ hoặc quá tối rồi chạy lại từ probe.py.')
+        raise SystemExit('Không keyframe nào đủ nét và đủ sáng để đo sáng tối. Xem lại geometry.png và probe.png, bỏ các clip mờ hoặc quá tối rồi chạy lại từ probe.py.')
     Y, J, X, F = map(np.concatenate, (Ys, J, X, F))
     P, fc = np.array(P), np.array(fc)
     nf = len(P)
-    # Quãng đĩa đi trong khung, tính bằng bán kính. Đứng yên thì không thể tách tối góc khỏi độ sáng mặt đất, và chỉ một sai lệch nhỏ
-    # cũng bị phóng thành bản đồ tối góc vô lý: khi đó kéo tối góc về 0
+    rep_frac = float((np.bincount(J, minlength=nj)[J] >= 2).mean())
+    if rep_frac < .5 or nf < 2:
+        raise SystemExit('Quang trắc: KHÔNG ĐO ĐƯỢC (chỉ %.0f%% phép đo nằm trên nút lặp lại >= 2 lần, %d keyframe đạt). Xem lại geometry.png và probe.png, bỏ clip hỏng hoặc tăng số khung dùng được rồi chạy lại.' % (100 * rep_frac, nf))
+    # Quãng đĩa đi trong khung, tính bằng bán kính. Đứng yên hoặc lưỡi liềm quá ít nút thì không tách được tối góc khỏi mặt đất: kéo tối góc về 0
     go = float(np.sqrt(max(np.linalg.eigvalsh(np.cov(P.T))[-1], 0)) / sc.R) if nf > 2 else 0.
     still = 4 * .03 ** 4 / max(go, .002) ** 2
+    if nj < 40:
+        still = max(still, 100.)
     # ẩn: tông (nk) | tối góc (lưới nv) | độ sáng từng clip (nc) | độ dốc riêng từng clip (2 nc) | độ sáng từng frame (nf, chỉ khi cần).
     # Tâm tối góc dời một đoạn thì tối góc dạng parabol đổi đúng một hàm bậc nhất, nên hai số mỗi clip là đủ tả máy bị xê dịch
     o2, o3 = nk, nk + nv
@@ -268,7 +274,7 @@ def photocal(sc, K, ref, tone, moon=None):
     cw = np.bincount(ci[:, 0], minlength=nv) / len(Y)
     gx, gy = (np.arange(nv) % nvx + .5) * gs / sc.R, (np.arange(nv) // nvx + .5) * gs / sc.R
     gx, gy = gx - cw @ gx, gy - cw @ gy
-    fun = lambda T: np.linalg.solve((T * cw[:, None]).T @ T, (T * cw[:, None]).T)
+    fun = lambda T: np.linalg.solve((T * cw[:, None]).T @ T + 1e-4 * np.eye(T.shape[1]), (T * cw[:, None]).T)
     tilt = fun(np.stack([np.ones(nv), gx, gy], 1))[1:]
     bend = fun(np.stack([np.ones(nv), gx, gy, gx ** 2 + gy ** 2], 1))[3]
 
@@ -301,7 +307,7 @@ def photocal(sc, K, ref, tone, moon=None):
             x = np.linalg.solve(A - (L / al) @ L.T, r - (L / al) @ rl)
             g = (rl - L.T @ x) / al
             e = (V * x[I]).sum(1) - g[J] + (x[n + F] if wf is not None else 0) - b
-            s = 1.48 * np.median(abs(e))
+            s = max(1.48 * float(np.median(abs(e))), 1e-4)
             w = 1 / (1 + (e / (2 * s)) ** 2)
         return x[:n], x[n:], g, e, s
 
@@ -389,7 +395,7 @@ def photocal(sc, K, ref, tone, moon=None):
             o, h = [], np.zeros((len(K[f'{c}|q']) if may else 0,) + ref.w.shape, np.float32)
             for i, (q, nm, d) in enumerate(zip(K[f'{c}|q'], K[f'{c}|nm'], K[f'{c}|d'])):
                 y, xy, ok = pick(q, nm, d)
-                if ok.sum() < 20:
+                if ok.sum() < min_ok:
                     o.append(np.nan)
                     continue
                 k, w = cells(xy[ok])
@@ -420,6 +426,8 @@ def photocal(sc, K, ref, tone, moon=None):
                 v3[ic] = bs(np.clip(g_, lo, hi)) @ c[h]
             v3 -= np.median(np.concatenate([bs(u[C == ic][::50]) @ c[h] for h, ic in enumerate(np.unique(C))]))
             s, sk, ec, v, extra, mode = s2, tone.copy(), np.zeros(nc), v3.mean(0), dict(v3=v3), 'RIÊNG từng clip (điện thoại đã bị dịch giữa các clip?)'
+    if not np.isfinite(s):
+        raise SystemExit('Quang trắc: KHÔNG ĐO ĐƯỢC (sai số không hữu hạn). Xem lại geometry.png và probe.png rồi chạy lại.')
     np.savez(sc.work.path('photo.npz'), kn=kn, sk=sk, v=v, gs=gs, clips=np.array(sc.ids), e=ec, **extra)
     slope = np.diff(2.2 * np.log(kn) + sk) / np.diff(np.log(kn))
     print('  Tối góc: ' + mode)
@@ -485,6 +493,10 @@ def stray(sc, ref, m, nm, q):
 def rank(sc, K, ref):
     """điểm nét từng nút, chuẩn hóa theo trung vị của chính nút đó, làm mượt 1,6 nút và 3 cửa sổ -> hạng 0..1"""
     m = ref.w > .75
+    if m.sum() < 20:
+        m = sc.mask_nodes(ref)
+    if not m.any():
+        raise SystemExit('Ảnh mốc cuối không có vùng sáng hợp lệ để xếp hạng độ nét. Xem lại geometry.png và calibrate.')
     b = lambda a, s: cv2.GaussianBlur(a, (0, 0), s, borderType=ml.CONST)
     ids = [c for c in sc.ids if f'{c}|q' in K]
     A = np.concatenate([K[f'{c}|q'][..., 0] for c in ids])
@@ -556,9 +568,10 @@ if __name__ == '__main__':
     K = scan_all(a.work, sc, 'ref0.npy', 'keys0.npz')
     ref = sc.ref('ref0.npy')
     fit = []  # độ khớp của từng keyframe, chỉ tính phần đĩa nằm trong khung
+    m_fit = sc.mask_nodes(ref)
     for c in sc.ids:
         for q, nm in zip(K.get(f'{c}|q', []), K.get(f'{c}|nm', [])):
-            k = (ref.w > .8) & sc.inside(nm, 8)
+            k = m_fit & sc.inside(nm, 8)
             fit += [np.median(q[..., 0][k])] if k.sum() > 5 else []
     fit = np.array(fit)
     lap('đã căn %d/%d keyframe' % ((fit > .15).sum(), len(fit)))
@@ -612,9 +625,10 @@ if __name__ == '__main__':
     print('  clip: độ nét trung vị, phần góp vào 12% nét nhất, tỷ lệ keyframe hỏng')
     for c in ids:
         x = Q[cl == c][:, m]
+        bad_k = [sc.frame_q(q_, nm_, m) < .35 for q_, nm_ in zip(K[f'{c}|q'], K[f'{c}|nm'])]
         print('    %-22s %.2f  %4.0f%%  %3.0f%%' % (c, np.median(x[x > 0]) if (x > 0).any() else 0,
             100 * ((r[cl == c][:, m] < .12) & (x > 0)).sum() / max(((r[:, m] < .12) & (Q[:, m] > 0)).sum(), 1),
-            100 * np.mean(np.median(K[f'{c}|q'][:, m, 0], 1) < .35)))
+            100 * np.mean(bad_k)))
     cov = (Q > 0).mean(0)[m]
     print('  Mỗi điểm trên đĩa có dữ liệu trong %.0f%% thời lượng (ít nhất %.0f%%)' % (100 * np.median(cov),
         100 * cov.min()))

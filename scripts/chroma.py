@@ -83,7 +83,7 @@ def keyframes(sc, K, clip, i0, i1, every=1, qmin=.35):
     t, NM, D, Q = [K[f'{clip}|{k}'] for k in ('t', 'nm', 'd', 'q')]
     for tt, Y, U, V in ml.frames(sc.clip[clip]['path'], t[i0] - .01, t[i1 - 1] + .01, key=True):
         i = int(np.argmin(abs(t - tt)))
-        if i % every or not i0 <= i < i1 or np.median(Q[i][sc.m][:, 0]) < qmin:
+        if i % every or not i0 <= i < i1 or sc.frame_q(Q[i], NM[i], sc.m) < qmin:
             continue
         d = np.where((np.hypot(D[i][..., 0], D[i][..., 1]) < 1.5)[..., None], D[i], 0)
         yield i, ml.compose(NM[i].astype(float), d), Y, U, V
@@ -93,7 +93,7 @@ def setup():
     sc = ml.scene()
     if not hasattr(sc, 'm'):
         ref = sc.ref('ref.npy')
-        sc.m = ref.w > .8
+        sc.m = sc.mask_nodes(ref)
         sc.K = dict(np.load(sc.work.path('keys.npz')))
         sc.wp = Warp(sc)
         n = sc.S // 2
@@ -223,7 +223,7 @@ class Fringe:
                 Xw = X * ww[:, None]
                 h = np.linalg.solve(Xw.T @ X + 1e-9 * np.trace(Xw.T @ X) * np.eye(NK), Xw.T @ y)
                 e = y - X @ h
-                ww = W / (1 + (e / (2.5 * 1.48 * np.median(abs(e)))) ** 2)
+                ww = W / (1 + (e / (2.5 * max(1.48 * float(np.median(abs(e))), 1e-6))) ** 2)
             best = min(best, (float(np.average(e ** 2, weights=W) / np.average(y ** 2, weights=W)), q, h),
                 key=lambda v: v[0])
         print('  viền màu kênh %s: gradient mờ %.1f px giải thích %.0f%% phần chi tiết màu, lệch kênh (%.2f, %.2f) px' % ('RB'[c],
@@ -254,6 +254,9 @@ if __name__ == '__main__':
     if any(c.get('sky') for c in sc.clip.values()):
         print('Clip có nền trời sáng hoặc quay kiểu Log: tỷ lệ các kênh màu không còn đúng sau khi trừ nền trời, bỏ qua bước màu. render.py vẫn chạy, ảnh ra không màu.')
         raise SystemExit(0)
+    if sc.J.get('eclipse'):
+        print('Đêm nguyệt thực: kênh xanh trong vùng bóng tối rất yếu nên cân bằng trắng dễ làm loang màu; bỏ qua bước màu. render.py vẫn chạy, ảnh ra trung tính.')
+        raise SystemExit(0)
     K = np.load(W.path('keys.npz'))
     n = {c: len(K[f'{c}|t']) for c in sc.ids if f'{c}|t' in K}
     parts = lambda c, m: [(int(v[0]), int(v[-1]) + 1) for v in np.array_split(np.arange(n[c]), max(1,
@@ -264,7 +267,8 @@ if __name__ == '__main__':
     with ml.pool(a.work, nw) as ex:
         for c, o in ex.map(job_nodes, [(c, i, j, every) for c in n for i, j in parts(c, 30)]):
             O.setdefault(c, []).extend(o)
-        if O and max(float(np.ptp(low, -1).max()) for v in O.values() for _, low, _ in v if len(low)) < .5:
+        ptps = [float(np.ptp(low, -1).max()) for v in O.values() for _, low, _ in v if len(low)]
+        if ptps and max(ptps) < .5:
             print('Video đơn sắc: không có màu để đo, bỏ qua bước này. Dựng ảnh bằng --style mono.')
             raise SystemExit(0)
         print('Ám màu của máy (%d keyframe):' % sum(len(v) for v in O.values()))

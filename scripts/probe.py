@@ -24,7 +24,8 @@ def judge(s, h):
     n = sum(d is not None for d in D)
     # lượt xem đầu chỉ có 7 khung; lượt xem dày thì clip tốt có một đoạn ngắn cũng giữ lại đoạn ấy
     if n < max(min(2, len(s)), (.2 if len(s) < 8 else .08) * len(s)):
-        return [], None, 'không thấy đĩa Mặt Trăng rõ'
+        close = any(r['disc'] and r['disc']['edge'] == 0 for r in s)
+        return [], None, 'không thấy đĩa Mặt Trăng rõ (cận cảnh chỉ thấy một cung rìa ngắn, nền quá sáng, hoặc không phải Mặt Trăng)' if close else 'không thấy đĩa Mặt Trăng rõ'
     R = np.array([d['R'] if d else np.nan for d in D])
     near = abs(R[:, None] / R - 1) < .08
     R0 = float(np.median(R[near[near.sum(1).argmax()]]))
@@ -110,11 +111,11 @@ def grade(U, D, main):
     return O
 
 def job(a):
-    path, t, wide, lut = a
+    path, t, wide, raw, lut = a
     cv2.setNumThreads(1)
     for t1, Y, U, V in ml.frames(path, t, t + 12, key=True, lut=lut):
         lo = float(np.percentile(Y[::8, ::8], 1))
-        b = 16 if lut is not None or lo >= 12 and not wide else 0
+        b = 16 if lut is not None or raw > 8 or lo >= 12 and not wide else 0
         d = ml.find_disc(Y, b, lut is not None)
         th = cv2.resize(Y, (384, round(384 * Y.shape[0] / Y.shape[1])), interpolation=cv2.INTER_AREA)
         r = dict(t=t1, black=b, disc=d, thumb=th, sky=ml.sky_level(Y, b, d), top=float(np.percentile(Y[::4, ::4], 97)) - b)
@@ -175,6 +176,7 @@ if __name__ == '__main__':
     if a.utc:
         for p in P:
             I[p]['utc'] = datetime.fromisoformat(a.utc).isoformat()[:19]
+            I[p]['utc_user'] = True
     S = {p: [] for p in P}
     few = lambda d: [max(d * f - .5, 0) for f in (0, .1, .3, .5, .7, .9, 1)]
     with ProcessPoolExecutor(ml.workers(.4, 10), mp_context=ml.CTX) as ex:
@@ -182,7 +184,7 @@ if __name__ == '__main__':
         def scan(P, lut, when):
             for p in P:
                 S[p] = []
-            for p, r in ex.map(job, [(p, t, I[p]['wide'], lut.get(p)) for p in P for t in when(p)]):
+            for p, r in ex.map(job, [(p, t, I[p]['wide'], I[p]['raw'], lut.get(p)) for p in P for t in when(p)]):
                 if r and all(abs(r['t'] - q['t']) > 1e-3 for q in S[p]):
                     S[p].append(r)
 
@@ -278,11 +280,19 @@ if __name__ == '__main__':
         print('  %-6s %-18s %s%s' % (('TỐT', 'TẠM', 'THIẾU')[k], n, t, ' -> ' + tip if tip else ''))
     if max(g[0] for g in G) == 2:
         print('  Có mục THIẾU: vẫn làm tiếp được, nhưng nói trước với người dùng là ảnh sẽ kém ở điểm nào.')
+    def fit_box(v, W_=384, H_=216):
+        k = min(W_ / v.shape[1], H_ / v.shape[0])
+        nw, nh = max(1, int(round(v.shape[1] * k))), max(1, int(round(v.shape[0] * k)))
+        out = np.zeros((H_, W_), np.uint8)
+        y0, x0 = (H_ - nh) // 2, (W_ - nw) // 2
+        out[y0:y0 + nh, x0:x0 + nw] = cv2.resize(v, (nw, nh), interpolation=cv2.INTER_AREA)
+        return out
+
     row = []
     for c in C:
         s = [S[c['path']][j]['thumb'] for j in np.linspace(0, len(S[c['path']]) - 1,
             3).astype(int)] if S[c['path']] else [np.zeros((216, 384), np.uint8)] * 3
-        r = np.hstack([cv2.resize(v, (384, 216)) for v in s])
+        r = np.hstack([fit_box(v) for v in s])
         cv2.putText(r, c['id'] + ('' if c['use'] else '  [KHONG DUNG]'), (6, 18), cv2.FONT_HERSHEY_SIMPLEX, .5, 255, 1,
             cv2.LINE_AA)
         row.append(r)
